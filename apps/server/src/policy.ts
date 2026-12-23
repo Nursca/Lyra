@@ -1,8 +1,18 @@
 import type { Category, LedgerState, PaymentRequirements, VerifyResponse } from "./types.js";
-import { cmpAtomic, formatUsdc, subAtomic } from "./stellar.js";
+import { addAtomic, cmpAtomic, formatUsdc, subAtomic } from "./stellar.js";
+import { reservedAtomic } from "./store.js";
 
-export function policyDenial(state: LedgerState, requirements: PaymentRequirements): VerifyResponse | null {
+/**
+ * `exceptNonce` names a reservation that belongs to this very payment, so it is
+ * not counted against itself at settlement.
+ */
+export function policyDenial(
+  state: LedgerState,
+  requirements: PaymentRequirements,
+  exceptNonce?: string,
+): VerifyResponse | null {
   const amount = requirements.amount;
+  const held = reservedAtomic(state, exceptNonce);
   const category = requirements.extra.category;
   const policy = state.policy;
 
@@ -24,15 +34,16 @@ export function policyDenial(state: LedgerState, requirements: PaymentRequiremen
       `Price ${formatUsdc(amount)} USDC is above the autonomous confirmation line of ${formatUsdc(policy.confirmationLineAtomic)} USDC.`,
     );
   }
-  const remaining = subAtomic(policy.dailyBudgetAtomic, state.spentTodayAtomic);
+  const remaining = subAtomic(policy.dailyBudgetAtomic, addAtomic(state.spentTodayAtomic, held));
   if (cmpAtomic(amount, remaining) > 0) {
     return deny(
       "spending_policy",
       `Daily budget remaining is ${formatUsdc(remaining)} USDC.`,
     );
   }
-  if (cmpAtomic(amount, state.balanceAtomic) > 0) {
-    return deny("insufficient_funds", `Demo balance is ${formatUsdc(state.balanceAtomic)} USDC.`);
+  const available = subAtomic(state.balanceAtomic, held);
+  if (cmpAtomic(amount, available) > 0) {
+    return deny("insufficient_funds", `Available balance is ${formatUsdc(available)} USDC.`);
   }
   return null;
 }

@@ -34,6 +34,25 @@ The agent selects Meridian FX, receives HTTP 402, signs a payment under the spen
 
 A production payer would replace the demo signature with a Soroban authorization entry and settle through a Stellar facilitator such as `https://channels.openzeppelin.com/x402/testnet`. The local facilitator is explicit about that in every receipt.
 
+## Configuration and security
+
+Settings come from the environment. See `apps/server/.env.example`.
+
+| Variable | Purpose |
+| --- | --- |
+| `LYRA_OWNER_TOKEN` | Bearer token required to spend or change the policy |
+| `LYRA_PAYER_SECRET` | The agent account's Stellar secret seed. Never stored in the ledger. |
+| `LYRA_PAYTO_ADDRESS` | The account that receives payments |
+| `LYRA_ALLOWED_ORIGINS` | Optional CORS allowlist |
+
+In production (Vercel or `NODE_ENV=production`), all three are required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json`, which is gitignored. If `LYRA_OWNER_TOKEN` is unset locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
+
+Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `POST /mcp`, and `POST /v1/facilitator/settle`. The site asks for the owner key when the API answers 401 and keeps it in that tab's session storage.
+
+A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization.
+
+Known limits: the ledger is still a JSON file. On Vercel it lives in `/tmp`, so it is per-instance and resets on cold start. Durable storage comes next, alongside real testnet settlement.
+
 ## Authorization
 
 Indexing an API does not grant the right to proxy it.
@@ -53,7 +72,7 @@ The demo smart account starts with 25 USDC on an internal ledger.
 - Autonomous line: 0.02 USDC
 - Categories: finance, weather, research, data, developer
 
-The agent picks the cheapest authorized API that can do the task and still fits the policy. A price above the line is refused and nothing is debited. Change the limits at `/policy`.
+The agent picks the cheapest authorized API that can do the task and still fits the policy. A price above the line is refused and nothing is debited. Change the limits at `/policy` (owner key required).
 
 ## MCP
 

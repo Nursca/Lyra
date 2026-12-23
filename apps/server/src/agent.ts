@@ -14,6 +14,7 @@ import type {
   SettleResponse,
 } from "./types.js";
 import { buildPayload, decodeHeader, encodeHeader } from "./x402.js";
+import { payerKeys } from "./keys.js";
 
 const STEP_TITLES = {
   instruction: "Instruction",
@@ -77,9 +78,8 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
     policy: state.policy,
     balanceAtomic: state.balanceAtomic,
     spentTodayAtomic: state.spentTodayAtomic,
-    secret: state.payerSecret,
-    from: state.payerPublic,
   }));
+  const keys = payerKeys();
 
   const operation = operationOf(intent) as OperationId;
   let candidates = [...pool.values()].map((api) =>
@@ -138,8 +138,8 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
     api,
     operation,
     params: paramsFor(intent),
-    secret: ledger.secret,
-    from: ledger.from,
+    secret: keys.secret,
+    from: keys.publicKey,
   });
 
   yield { type: "step", step: "payment", title: STEP_TITLES.payment, detail: paid.paymentDetail };

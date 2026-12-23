@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -7,6 +7,8 @@ import type { Server } from "node:http";
 import type { PaymentRequired } from "../src/types";
 
 process.env.LYRA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "lyra-"));
+process.env.LYRA_OWNER_TOKEN = "test-owner-token";
+const OWNER = { authorization: "Bearer test-owner-token" };
 
 let base = "";
 let server: Server;
@@ -58,7 +60,7 @@ test("the agent compares USD and NGN with yesterday and settles one receipt", as
   const beforeWallet = await (await fetch(`${base}/v1/wallet`)).json() as { balanceAtomic: string };
   const response = await fetch(`${base}/v1/agent/run`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({
       instruction: "Find the current exchange rate between USD and NGN and compare it with yesterday's rate.",
     }),
@@ -95,7 +97,7 @@ test("the agent compares USD and NGN with yesterday and settles one receipt", as
 test("a cheaper ECB adapter wins for USD/EUR", async () => {
   const response = await fetch(`${base}/v1/agent/run`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({ instruction: "Compare the USD to EUR exchange rate with yesterday." }),
   });
   const body = (await response.json()) as { result: { status: string; selected: { slug: string } | null } };
@@ -105,14 +107,14 @@ test("a cheaper ECB adapter wins for USD/EUR", async () => {
 
 test("replayed payment signatures are rejected and not charged twice", async () => {
   const { buildPayload, encodeHeader, decodeHeader } = await import("../src/x402");
-  const { withLedger } = await import("../src/store");
   const open = await fetch(`${base}/v1/resources/fees`);
   assert.equal(open.status, 402);
   const required = decodeHeader<PaymentRequired>(open.headers.get("payment-required") ?? "");
-  const keys = await withLedger((state) => ({ secret: state.payerSecret, from: state.payerPublic }));
+  const { payerKeys } = await import("../src/keys");
+  const keys = payerKeys();
   const payload = buildPayload({
     secret: keys.secret,
-    from: keys.from,
+    from: keys.publicKey,
     requirements: required.accepts[0],
     resource: required.resource,
   });
@@ -129,13 +131,13 @@ test("spending policy blocks a call without a receipt", async () => {
   const before = await (await fetch(`${base}/v1/receipts`)).json() as { receipts: unknown[] };
   const updated = await fetch(`${base}/v1/policy`, {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({ maxPerRequestUsdc: "0.0001", confirmationLineUsdc: "0.0001" }),
   });
   assert.equal(updated.status, 200);
   const response = await fetch(`${base}/v1/agent/run`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({ instruction: "What is the weather in Lagos right now?" }),
   });
   const body = (await response.json()) as { result: { status: string; receipt: unknown; answer: string } };
@@ -146,7 +148,7 @@ test("spending policy blocks a call without a receipt", async () => {
   assert.equal(after.receipts.length, before.receipts.length);
   const restored = await fetch(`${base}/v1/policy`, {
     method: "PUT",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({ maxPerRequestUsdc: "0.05", confirmationLineUsdc: "0.02" }),
   });
   assert.equal(restored.status, 200);
@@ -155,7 +157,7 @@ test("spending policy blocks a call without a receipt", async () => {
 test("MCP lists tools and can search", async () => {
   const response = await fetch(`${base}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
   });
   const body = (await response.json()) as { result: { tools: Array<{ name: string }> } };
@@ -164,7 +166,7 @@ test("MCP lists tools and can search", async () => {
   assert.ok(names.includes("search_apis"));
   const search = await fetch(`${base}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...OWNER },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 2,
@@ -174,4 +176,88 @@ test("MCP lists tools and can search", async () => {
   });
   const searched = (await search.json()) as { result: { content: Array<{ text: string }> } };
   assert.match(searched.result.content[0].text, /nager-holidays/);
+});
+
+async function signedPayment(resourcePath: string) {
+  const { buildPayload, encodeHeader, decodeHeader } = await import("../src/x402");
+  const { payerKeys } = await import("../src/keys");
+  const open = await fetch(`${base}${resourcePath}`);
+  assert.equal(open.status, 402);
+  const required = decodeHeader<PaymentRequired>(open.headers.get("payment-required") ?? "");
+  const keys = payerKeys();
+  return encodeHeader(
+    buildPayload({ secret: keys.secret, from: keys.publicKey, requirements: required.accepts[0], resource: required.resource }),
+  );
+}
+
+test("spending and policy routes refuse callers without the owner key", async () => {
+  const policy = await fetch(`${base}/v1/policy`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ paused: true }),
+  });
+  assert.equal(policy.status, 401);
+  const wrong = await fetch(`${base}/v1/policy`, {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: "Bearer nope" },
+    body: JSON.stringify({ paused: true }),
+  });
+  assert.equal(wrong.status, 401);
+  for (const route of ["/v1/agent/run", "/v1/execute", "/mcp", "/v1/facilitator/settle"]) {
+    const response = await fetch(`${base}${route}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ instruction: "weather in Lagos", jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    assert.equal(response.status, 401, route);
+  }
+  const wallet = (await (await fetch(`${base}/v1/wallet`)).json()) as { policy: { paused: boolean } };
+  assert.equal(wallet.policy.paused, false);
+});
+
+test("CORS answers only allowlisted browser origins", async () => {
+  const allowed = await fetch(`${base}/v1/stats`, { headers: { origin: "http://localhost:3000" } });
+  assert.equal(allowed.headers.get("access-control-allow-origin"), "http://localhost:3000");
+  const foreign = await fetch(`${base}/v1/stats`, { headers: { origin: "https://evil.example" } });
+  assert.equal(foreign.headers.get("access-control-allow-origin"), null);
+});
+
+test("the payer secret is never written to the ledger or returned by the API", async () => {
+  const { payerKeys } = await import("../src/keys");
+  const secret = payerKeys().secret;
+  const ledger = readFileSync(path.join(process.env.LYRA_DATA_DIR ?? "", "ledger.json"), "utf8");
+  assert.ok(!ledger.includes(secret));
+  assert.ok(!ledger.includes("payerSecret"));
+  for (const route of ["/v1/wallet", "/v1/policy", "/v1/receipts"]) {
+    const text = await (await fetch(`${base}${route}`)).text();
+    assert.ok(!text.includes(secret), route);
+  }
+});
+
+test("one payment used by two concurrent requests runs the upstream once and charges once", async () => {
+  const header = await signedPayment("/v1/resources/fees");
+  const before = (await (await fetch(`${base}/v1/wallet`)).json()) as { balanceAtomic: string };
+  const [a, b] = await Promise.all([
+    fetch(`${base}/v1/resources/fees`, { headers: { "PAYMENT-SIGNATURE": header } }),
+    fetch(`${base}/v1/resources/fees`, { headers: { "PAYMENT-SIGNATURE": header } }),
+  ]);
+  const statuses = [a.status, b.status].sort();
+  assert.deepEqual(statuses, [200, 402]);
+  const refused = (await (a.status === 402 ? a : b).json()) as { verify?: { invalidReason?: string } };
+  assert.equal(refused.verify?.invalidReason, "replay");
+  const after = (await (await fetch(`${base}/v1/wallet`)).json()) as { balanceAtomic: string };
+  const fee = await (await fetch(`${base}/v1/catalogue/lyra-fee-oracle`)).json() as { operations: Array<{ priceAtomic: string }> };
+  assert.equal(BigInt(before.balanceAtomic) - BigInt(after.balanceAtomic), BigInt(fee.operations[0].priceAtomic));
+});
+
+test("a failed upstream call releases the held payment without charging", async () => {
+  const header = await signedPayment("/v1/resources/holidays?country=Nigeria");
+  const before = (await (await fetch(`${base}/v1/wallet`)).json()) as { balanceAtomic: string };
+  const failed = await fetch(`${base}/v1/resources/holidays?country=Atlantis`, { headers: { "PAYMENT-SIGNATURE": header } });
+  assert.equal(failed.status, 502);
+  const mid = (await (await fetch(`${base}/v1/wallet`)).json()) as { balanceAtomic: string };
+  assert.equal(mid.balanceAtomic, before.balanceAtomic);
+  // The same authorization is usable again because nothing settled.
+  const retried = await fetch(`${base}/v1/resources/holidays?country=Nigeria`, { headers: { "PAYMENT-SIGNATURE": header } });
+  assert.equal(retried.status, 200);
 });

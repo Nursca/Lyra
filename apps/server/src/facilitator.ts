@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { PaymentPayload, PaymentRequirements, Receipt, SettleResponse, VerifyResponse } from "./types.js";
 import { STELLAR, formatUsdc } from "./stellar.js";
-import { addReceipt, debit, rememberNonce, withLedger } from "./store.js";
+import { addReceipt, debit, release, rememberNonce, reserve, withLedger } from "./store.js";
+import { payerPublicKey } from "./keys.js";
 import { policyDenial } from "./policy.js";
 import { requirementsMatch, verifyAuthorization } from "./x402.js";
 
@@ -17,8 +18,9 @@ export async function verifyPayment(
   paymentPayload: PaymentPayload,
   paymentRequirements: PaymentRequirements,
 ): Promise<VerifyResponse> {
+  const payer = payerPublicKey();
   return withLedger((state) => {
-    const structural = inspect(state.payerPublic, paymentPayload, paymentRequirements, state.nonces);
+    const structural = inspect(payer, paymentPayload, paymentRequirements, state, "verify");
     if (structural) return structural;
     const policy = policyDenial(state, paymentRequirements);
     if (policy) return { ...policy, payer: paymentPayload.payload.authorization.from };
@@ -26,13 +28,42 @@ export async function verifyPayment(
   });
 }
 
+/**
+ * Verify and hold in one atomic step: the nonce is marked in use and the amount
+ * counts against the budget and balance until it settles, is released, or expires.
+ * A second request carrying the same payment is refused before any upstream call.
+ */
+export async function reservePayment(
+  paymentPayload: PaymentPayload,
+  paymentRequirements: PaymentRequirements,
+): Promise<VerifyResponse> {
+  const payer = payerPublicKey();
+  return withLedger((state) => {
+    const structural = inspect(payer, paymentPayload, paymentRequirements, state, "verify");
+    if (structural) return structural;
+    const policy = policyDenial(state, paymentRequirements);
+    if (policy) return { ...policy, payer: paymentPayload.payload.authorization.from };
+    const authorization = paymentPayload.payload.authorization;
+    reserve(state, authorization.nonce, paymentRequirements.amount, Number(authorization.validBefore));
+    return { isValid: true, payer: authorization.from };
+  });
+}
+
+export async function releasePayment(nonce: string): Promise<void> {
+  await withLedger((state) => release(state, nonce));
+}
+
 export async function settlePayment(
   paymentPayload: PaymentPayload,
   paymentRequirements: PaymentRequirements,
   meta: { resourceUrl: string; description: string },
 ): Promise<SettleResponse> {
+  const payer = payerPublicKey();
   return withLedger((state) => {
-    const structural = inspect(state.payerPublic, paymentPayload, paymentRequirements, state.nonces);
+    const nonce = paymentPayload.payload.authorization?.nonce;
+    const structural = inspect(payer, paymentPayload, paymentRequirements, state, "settle");
+    // Whatever the outcome, this payment no longer holds funds.
+    if (typeof nonce === "string") release(state, nonce);
     if (structural) {
       return {
         success: false,
@@ -43,7 +74,7 @@ export async function settlePayment(
         network: "stellar:testnet",
       };
     }
-    const policy = policyDenial(state, paymentRequirements);
+    const policy = policyDenial(state, paymentRequirements, nonce);
     if (policy) {
       return {
         success: false,
@@ -104,18 +135,22 @@ function inspect(
   payerPublic: string,
   paymentPayload: PaymentPayload,
   paymentRequirements: PaymentRequirements,
-  nonces: string[],
+  state: { nonces: string[]; pending: Record<string, unknown> },
+  stage: "verify" | "settle",
 ): VerifyResponse | null {
-  if (paymentPayload.x402Version !== 2) {
+  if (paymentPayload?.x402Version !== 2) {
     return { isValid: false, invalidReason: "invalid_payload", invalidMessage: "x402Version must be 2." };
   }
   const mismatch = requirementsMatch(paymentPayload.accepted, paymentRequirements);
   if (mismatch) {
     return { isValid: false, invalidReason: "invalid_payload", invalidMessage: mismatch };
   }
-  const authorization = paymentPayload.payload.authorization;
+  const authorization = paymentPayload.payload?.authorization;
+  if (!authorization || typeof authorization.nonce !== "string") {
+    return { isValid: false, invalidReason: "invalid_payload", invalidMessage: "Missing authorization." };
+  }
   if (authorization.from !== payerPublic) {
-    return { isValid: false, invalidReason: "invalid_payload", invalidMessage: "Payer is not the demo smart account." };
+    return { isValid: false, invalidReason: "invalid_payload", invalidMessage: "Payer is not the LYRA agent account." };
   }
   if (authorization.to !== paymentRequirements.payTo || authorization.value !== paymentRequirements.amount) {
     return { isValid: false, invalidReason: "invalid_payload", invalidMessage: "Authorization does not match the price." };
@@ -127,8 +162,12 @@ function inspect(
   if (Number(authorization.validBefore) < now || Number(authorization.validAfter) > now) {
     return { isValid: false, invalidReason: "expired", invalidMessage: "Authorization is outside its validity window." };
   }
-  if (nonces.includes(authorization.nonce)) {
+  if (state.nonces.includes(authorization.nonce)) {
     return { isValid: false, invalidReason: "replay", invalidMessage: "This nonce was already settled." };
+  }
+  // At verify, a held nonce is another request in flight. At settle it is this one.
+  if (stage === "verify" && authorization.nonce in state.pending) {
+    return { isValid: false, invalidReason: "replay", invalidMessage: "This payment is already in use by another request." };
   }
   const valid = verifyAuthorization(payerPublic, authorization, paymentPayload.payload.signature);
   if (!valid) {

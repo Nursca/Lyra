@@ -1,8 +1,8 @@
 import type { Express, Request, Response } from "express";
 import { getApi } from "./catalogue.js";
-import { settlePayment, verifyPayment } from "./facilitator.js";
+import { releasePayment, reservePayment, settlePayment } from "./facilitator.js";
+import { payToAddress } from "./keys.js";
 import { takeRate } from "./rates.js";
-import { withLedger } from "./store.js";
 import type { OperationId, PaymentPayload, PaymentRequired } from "./types.js";
 import { ecbCompare, ecbSpot, feeSnapshot, meridianCompare, meridianSpot, nextHolidays, currentWeather, UpstreamError } from "./upstream.js";
 import { serviceOrigin } from "./origin.js";
@@ -51,14 +51,11 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
     return;
   }
 
-  const ledger = await withLedger((state) => ({
-    payTo: state.merchantPublic,
-  }));
   const origin = serviceOrigin(app.locals.origin);
   const resourceUrl = `${origin}${req.originalUrl}`;
   const requirements = buildRequirements({
     amount: operation.priceAtomic,
-    payTo: ledger.payTo,
+    payTo: payToAddress(),
     category: api.category,
     service: api.name,
     slug: api.slug,
@@ -91,7 +88,7 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
     return;
   }
 
-  const verified = await verifyPayment(payload, requirements);
+  const verified = await reservePayment(payload, requirements);
   if (!verified.isValid) {
     const refused = buildPaymentRequired({
       resource: paymentRequired.resource,
@@ -106,7 +103,9 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   const rate = takeRate(api.slug);
   res.set("X-RateLimit-Limit", String(rate.limit));
   res.set("X-RateLimit-Remaining", String(rate.remaining));
+  const nonce = payload.payload.authorization.nonce;
   if (!rate.ok) {
+    await releasePayment(nonce);
     res.status(429).json({ error: "rate_limited", message: "Provider rate limit reached. Nothing was settled." });
     return;
   }
@@ -115,6 +114,7 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   try {
     data = (await spec.run(req)) as Record<string, unknown>;
   } catch (error) {
+    await releasePayment(nonce);
     const message = error instanceof Error ? error.message : "upstream failed";
     res.status(502).json({ error: "upstream_error", message });
     return;

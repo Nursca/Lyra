@@ -90,15 +90,16 @@ export type Receipt = {
   description: string;
 };
 
+export type Reservation = { amountAtomic: string; expiresAt: number };
+
 export type LedgerState = {
-  payerPublic: string;
-  payerSecret: string;
-  merchantPublic: string;
   balanceAtomic: string;
   spentTodayAtomic: string;
   spentDate: string;
   policy: Policy;
   nonces: string[];
+  /** Payments verified and held while the upstream call runs, keyed by nonce. */
+  pending: Record<string, Reservation>;
   receipts: Receipt[];
 };
 

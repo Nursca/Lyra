@@ -107,7 +107,7 @@ type Frankfurter = { amount: number; base: string; date: string; rates: Record<s
 async function frankfurterOn(date: "latest" | string, base: string, quote: string): Promise<Frankfurter> {
   const path = date === "latest" ? "latest" : date;
   const body = (await fetchJson(
-    `https://api.frankfurter.app/${path}?from=${encodeURIComponent(base)}&to=${encodeURIComponent(quote)}`,
+    `https://api.frankfurter.dev/v1/${path}?from=${encodeURIComponent(base)}&to=${encodeURIComponent(quote)}`,
   )) as Frankfurter;
   if (typeof body.rates?.[quote] !== "number") throw new UpstreamError(`${quote} was not returned by Frankfurter.`);
   return body;
