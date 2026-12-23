@@ -1,6 +1,7 @@
 import { runAgent } from "./agent.js";
 import { getApi, searchApis } from "./catalogue.js";
 import { withLedger } from "./store.js";
+import { payerPublicKey } from "./keys.js";
 import { formatUsdc, parseUsdc } from "./stellar.js";
 import { isCategory } from "./policy.js";
 import type { Category } from "./types.js";
@@ -19,7 +20,7 @@ const tools = [
   },
   {
     name: "run_task",
-    description: "Discover, price, pay with x402 USDC on the demo smart account, and execute an authorized API.",
+    description: "Discover, price, pay with x402 USDC from the LYRA agent account, and execute an authorized API.",
     inputSchema: {
       type: "object",
       properties: { instruction: { type: "string" } },
@@ -28,7 +29,7 @@ const tools = [
   },
   {
     name: "get_spending_policy",
-    description: "Read the demo smart account balance and spending policy.",
+    description: "Read the agent account balance and spending policy.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -104,7 +105,7 @@ async function callTool(name: string, args: Record<string, unknown>, origin: str
   }
   if (name === "get_spending_policy") {
     return withLedger((state) => ({
-      accountId: state.payerPublic,
+      accountId: payerPublicKey(),
       balanceUsdc: formatUsdc(state.balanceAtomic),
       spentTodayUsdc: formatUsdc(state.spentTodayAtomic),
       policy: {

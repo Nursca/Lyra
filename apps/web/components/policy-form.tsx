@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import type { Wallet } from "@/lib/types";
+import { ownerHeaders } from "@/lib/owner";
+import { OwnerKeyPrompt } from "./owner-key";
 
 const CATEGORIES = ["finance", "weather", "research", "data", "maps", "commerce", "developer"];
 
@@ -14,6 +16,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
   const [paused, setPaused] = useState(initial.policy.paused);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [needsKey, setNeedsKey] = useState(false);
 
   function toggle(category: string) {
     setCategories((current) => (current.includes(category) ? current.filter((item) => item !== category) : [...current, category]));
@@ -24,7 +27,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
     setMessage(null);
     const response = await fetch("/api/v1/policy", {
       method: "PUT",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...ownerHeaders() },
       body: JSON.stringify({
         dailyBudgetUsdc: daily,
         maxPerRequestUsdc: cap,
@@ -35,6 +38,11 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
     });
     const body = await response.json();
     setSaving(false);
+    if (response.status === 401) {
+      setNeedsKey(true);
+      return;
+    }
+    setNeedsKey(false);
     if (!response.ok) {
       setMessage(body.error ?? "Could not save.");
       return;
@@ -87,6 +95,14 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
         </button>
         {message && <p className="note">{message}</p>}
       </form>
+      {needsKey && (
+        <OwnerKeyPrompt
+          onSaved={() => {
+            setNeedsKey(false);
+            void save();
+          }}
+        />
+      )}
       <div className="facts">
         <div>
           <dt>Smart account</dt>

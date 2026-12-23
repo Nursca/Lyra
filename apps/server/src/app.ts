@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import type { Express, NextFunction, Request, Response } from "express";
 import type { Server } from "node:http";
 import { executePaid, runAgent } from "./agent.js";
 import { catalogueStats, getApi, getProvider, listApis, listProviders } from "./catalogue.js";
@@ -9,6 +10,9 @@ import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
 import { registerResources } from "./resources.js";
 import { withLedger } from "./store.js";
+import { requireOwner } from "./auth.js";
+import { allowedOrigins } from "./config.js";
+import { ConfigError, payerKeys, payerPublicKey, payToAddress } from "./keys.js";
 import { formatUsdc, STELLAR, subAtomic } from "./stellar.js";
 import type { Category, OperationId, PaymentPayload, PaymentRequirements } from "./types.js";
 
@@ -16,11 +20,16 @@ const OPERATIONS: OperationId[] = ["spot", "compare", "current", "holidays", "fe
 
 export function createApp() {
   const app = express();
+  forwardAsyncErrors(app);
   app.disable("x-powered-by");
   app.use(express.json({ limit: "256kb" }));
+  const origins = allowedOrigins();
   app.use(
     cors({
-      origin: true,
+      // Only listed browser origins get CORS headers. Server-to-server calls
+      // carry no Origin and are unaffected; protected routes still need the owner key.
+      origin: (origin, callback) => callback(null, !origin || origins.includes(origin)),
+      allowedHeaders: ["content-type", "authorization", "payment-signature", "accept"],
       exposedHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
     }),
   );
@@ -78,7 +87,7 @@ export function createApp() {
     res.json(wallet);
   });
 
-  app.put("/v1/policy", async (req, res) => {
+  app.put("/v1/policy", requireOwner, async (req, res) => {
     try {
       const wallet = await withLedger((state) => {
         applyPolicy(state.policy, req.body ?? {});
@@ -118,7 +127,7 @@ export function createApp() {
     res.json(await verifyPayment(payload, requirements));
   });
 
-  app.post("/v1/facilitator/settle", async (req, res) => {
+  app.post("/v1/facilitator/settle", requireOwner, async (req, res) => {
     const payload = req.body?.paymentPayload as PaymentPayload | undefined;
     const requirements = req.body?.paymentRequirements as PaymentRequirements | undefined;
     if (!payload || !requirements) {
@@ -135,7 +144,7 @@ export function createApp() {
 
   registerResources(app);
 
-  app.post("/v1/agent/run", async (req, res) => {
+  app.post("/v1/agent/run", requireOwner, async (req, res) => {
     const instruction = String(req.body?.instruction ?? "");
     if (!instruction.trim()) {
       res.status(400).json({ error: "instruction is required" });
@@ -161,7 +170,7 @@ export function createApp() {
     res.json({ events, result });
   });
 
-  app.post("/v1/execute", async (req, res) => {
+  app.post("/v1/execute", requireOwner, async (req, res) => {
     const slug = String(req.body?.slug ?? "");
     const operation = String(req.body?.operation ?? "") as OperationId;
     const params = (req.body?.params ?? {}) as Record<string, unknown>;
@@ -172,23 +181,65 @@ export function createApp() {
     }
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(params)) clean[key] = String(value);
-    const keys = await withLedger((state) => ({ secret: state.payerSecret, from: state.payerPublic }));
+    const keys = payerKeys();
     const origin = serviceOrigin(app.locals.origin);
-    const paid = await executePaid({ origin, api, operation, params: clean, secret: keys.secret, from: keys.from });
+    const paid = await executePaid({ origin, api, operation, params: clean, secret: keys.secret, from: keys.publicKey });
     res.status(paid.status === "completed" ? 200 : 402).json(paid);
   });
 
-  app.post("/mcp", async (req, res) => {
+  app.post("/mcp", requireOwner, async (req, res) => {
     const origin = serviceOrigin(app.locals.origin);
     res.json(await handleMcp(req.body ?? {}, origin));
+  });
+
+  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (error instanceof ConfigError) {
+      console.error(`LYRA misconfigured: ${error.message}`);
+      if (!res.headersSent) res.status(503).json({ error: "server_misconfigured", message: error.message });
+      return;
+    }
+    console.error(error);
+    if (!res.headersSent) res.status(500).json({ error: "server_error", message: "Something went wrong." });
+    else res.end();
   });
 
   return app;
 }
 
+/**
+ * Express 4 does not catch rejected promises from async handlers; an unhandled
+ * rejection would take the whole process down. Route every handler's rejection
+ * to the error middleware instead.
+ */
+function forwardAsyncErrors(app: Express) {
+  for (const method of ["get", "post", "put", "delete"] as const) {
+    const original = app[method].bind(app) as (...args: unknown[]) => unknown;
+    (app as unknown as Record<string, unknown>)[method] = (...args: unknown[]) => {
+      // app.get("setting") with one argument reads a setting; leave it alone.
+      if (args.length < 2) return original(...args);
+      const [path, ...handlers] = args;
+      return original(
+        path,
+        ...handlers.map((handler) =>
+          typeof handler === "function" && handler.length < 4
+            ? (req: Request, res: Response, next: NextFunction) => {
+                try {
+                  const result = handler(req, res, next);
+                  if (result && typeof (result as Promise<unknown>).then === "function") {
+                    (result as Promise<unknown>).catch(next);
+                  }
+                } catch (error) {
+                  next(error);
+                }
+              }
+            : handler,
+        ),
+      );
+    };
+  }
+}
+
 function viewWallet(state: {
-  payerPublic: string;
-  merchantPublic: string;
   balanceAtomic: string;
   spentTodayAtomic: string;
   spentDate: string;
@@ -202,8 +253,8 @@ function viewWallet(state: {
 }) {
   const remaining = subAtomic(state.policy.dailyBudgetAtomic, state.spentTodayAtomic);
   return {
-    accountId: state.payerPublic,
-    merchantId: state.merchantPublic,
+    accountId: payerPublicKey(),
+    merchantId: payToAddress(),
     network: STELLAR.network,
     asset: "USDC",
     assetContract: STELLAR.testnet.contract,

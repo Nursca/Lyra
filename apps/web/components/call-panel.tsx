@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Operation } from "@/lib/types";
+import { ownerHeaders } from "@/lib/owner";
+import { OwnerKeyPrompt } from "./owner-key";
 
 export function CallPanel({ slug, operations }: { slug: string; operations: Operation[] }) {
   const [operation, setOperation] = useState(operations[0]?.id ?? "");
@@ -13,6 +15,7 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
+  const [needsKey, setNeedsKey] = useState(false);
 
   const selected = operations.find((item) => item.id === operation) ?? operations[0];
   const needsPair = selected?.id === "spot" || selected?.id === "compare";
@@ -32,11 +35,13 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
     if (needsCountry) params.country = country;
     const response = await fetch("/api/v1/execute", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...ownerHeaders() },
       body: JSON.stringify({ slug, operation, params }),
     });
     const body = await response.json();
     setPending(false);
+    setNeedsKey(response.status === 401);
+    if (response.status === 401) return;
     if (body.status === "completed") {
       setMessage(String(body.data?.text ?? "Paid and returned."));
       setReceiptId(body.receipt?.id ?? null);
@@ -85,6 +90,14 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
         {pending ? "Settling" : `Pay ${selected?.priceUsdc ?? ""} USDC`}
       </button>
       {message && <p className="note">{message}</p>}
+      {needsKey && (
+        <OwnerKeyPrompt
+          onSaved={() => {
+            setNeedsKey(false);
+            void call();
+          }}
+        />
+      )}
       {receiptId && (
         <p>
           <Link href={`/receipts/${receiptId}`}>Open receipt {receiptId}</Link>

@@ -1,17 +1,21 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Keypair } from "@stellar/stellar-base";
 import type { Category, LedgerState, Policy, Receipt } from "./types.js";
 import { addAtomic, subAtomic, todayUtc } from "./stellar.js";
+import { adoptLegacyDevKeys } from "./keys.js";
 
-function ledgerFile(): string {
-  const dataDir =
+export function dataDir(): string {
+  return (
     process.env.LYRA_DATA_DIR ??
     (process.env.VERCEL
       ? path.join("/tmp", "lyra")
-      : path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data"));
-  return path.join(dataDir, "ledger.json");
+      : path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data"))
+  );
+}
+
+function ledgerFile(): string {
+  return path.join(dataDir(), "ledger.json");
 }
 
 const defaultCategories: Category[] = ["finance", "weather", "research", "data", "developer"];
@@ -27,17 +31,13 @@ export function defaultPolicy(): Policy {
 }
 
 function freshState(): LedgerState {
-  const payer = Keypair.random();
-  const merchant = Keypair.random();
   return {
-    payerPublic: payer.publicKey(),
-    payerSecret: payer.secret(),
-    merchantPublic: merchant.publicKey(),
     balanceAtomic: "250000000",
     spentTodayAtomic: "0",
     spentDate: todayUtc(),
     policy: defaultPolicy(),
     nonces: [],
+    pending: {},
     receipts: [],
   };
 }
@@ -48,14 +48,25 @@ let chain: Promise<unknown> = Promise.resolve();
 function load(): LedgerState {
   if (memory) return memory;
   try {
-    const parsed = JSON.parse(readFileSync(ledgerFile(), "utf8")) as LedgerState;
-    memory = parsed;
-    return parsed;
+    const parsed = JSON.parse(readFileSync(ledgerFile(), "utf8")) as LedgerState & Legacy;
+    memory = migrate(parsed);
+    return memory;
   } catch {
     memory = freshState();
     persist(memory);
     return memory;
   }
+}
+
+type Legacy = { payerSecret?: string; payerPublic?: string; merchantPublic?: string };
+
+/** Older ledgers stored the payer secret inline. Move it out and drop it. */
+function migrate(state: LedgerState & Legacy): LedgerState {
+  const { payerSecret, payerPublic: _payer, merchantPublic, ...rest } = state;
+  if (payerSecret && merchantPublic) adoptLegacyDevKeys({ payerSecret, payTo: merchantPublic });
+  const clean: LedgerState = { ...rest, pending: rest.pending ?? {} };
+  if (payerSecret) persist(clean);
+  return clean;
 }
 
 function persist(state: LedgerState) {
@@ -68,6 +79,7 @@ export function withLedger<T>(fn: (state: LedgerState) => T): Promise<T> {
   const run = chain.then(() => {
     const state = load();
     rollDay(state);
+    pruneReservations(state);
     const result = fn(state);
     persist(state);
     return result;
@@ -87,9 +99,28 @@ function rollDay(state: LedgerState) {
   }
 }
 
-export function publicLedger(state: LedgerState) {
-  const { payerSecret: _secret, ...rest } = state;
-  return rest;
+/** Reservations expire with the authorization they hold, so a crashed request cannot lock funds. */
+function pruneReservations(state: LedgerState) {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [nonce, held] of Object.entries(state.pending)) {
+    if (held.expiresAt < now) delete state.pending[nonce];
+  }
+}
+
+export function reservedAtomic(state: LedgerState, exceptNonce?: string): string {
+  let total = 0n;
+  for (const [nonce, held] of Object.entries(state.pending)) {
+    if (nonce !== exceptNonce) total += BigInt(held.amountAtomic);
+  }
+  return total.toString();
+}
+
+export function reserve(state: LedgerState, nonce: string, amountAtomic: string, expiresAt: number) {
+  state.pending[nonce] = { amountAtomic, expiresAt };
+}
+
+export function release(state: LedgerState, nonce: string) {
+  delete state.pending[nonce];
 }
 
 export function debit(state: LedgerState, amountAtomic: string) {
