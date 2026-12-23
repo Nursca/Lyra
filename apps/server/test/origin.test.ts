@@ -68,3 +68,12 @@ test("service origin falls back to the local API when no binding is set", () => 
     else process.env.PORT = port;
   }
 });
+
+test("a protected or misrouted self-call explains what to fix", async () => {
+  const { selfCallProblem } = await import("../src/agent.js");
+  const url = new URL("https://lyra-team.vercel.app/api/v1/resources/weather/current?place=Lagos");
+  assert.match(selfCallProblem(302, url), /Deployment Protection.*LYRA_ORIGIN/);
+  assert.match(selfCallProblem(401, url), /LYRA_ORIGIN/);
+  assert.match(selfCallProblem(404, url), /404/);
+  assert.ok(!selfCallProblem(302, url).includes("place=Lagos"));
+});

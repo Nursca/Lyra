@@ -307,10 +307,12 @@ export async function executePaid(input: {
   const url = new URL(op.path, input.origin);
   for (const [key, value] of Object.entries(input.params)) url.searchParams.set(key, value);
 
-  const first = await fetch(url);
+  // Don't follow redirects: a redirect here is almost always Deployment Protection sending
+  // the request to a login page, and the payment must go to the resource itself.
+  const first = await fetch(url, { redirect: "manual" });
   const firstBody = await first.json().catch(() => null);
   if (first.status !== 402) {
-    return refused("The resource did not answer HTTP 402.", null, { status: "unexpected", http: first.status });
+    return refused(selfCallProblem(first.status, url), null, { status: "unexpected", http: first.status, url: url.toString() });
   }
   let paymentRequired: PaymentRequired;
   try {
@@ -474,4 +476,16 @@ function refused(message: string, paymentRequired: PaymentRequired | null, payme
     protocol: paymentRequired ? { paymentRequired, paymentSignature: null, verify: null, settle: null } : null,
     paymentDetail,
   };
+}
+
+/** Explain why LYRA's own resource did not answer 402, in terms the operator can act on. */
+export function selfCallProblem(status: number, url: URL): string {
+  const where = `${url.origin}${url.pathname}`;
+  if (status === 401 || status === 403 || (status >= 300 && status < 400)) {
+    return `The agent could not reach its own API at ${where} (HTTP ${status}); the address is likely behind Vercel Deployment Protection. Set LYRA_ORIGIN to the public address, e.g. https://your-domain/api.`;
+  }
+  if (status === 404) {
+    return `The agent's own API answered 404 at ${where}. Check LYRA_ORIGIN and the /api routing.`;
+  }
+  return `The resource at ${where} answered HTTP ${status} instead of 402 Payment Required.`;
 }
