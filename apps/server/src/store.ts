@@ -107,11 +107,9 @@ function pruneReservations(state: LedgerState) {
   }
 }
 
-export function reservedAtomic(state: LedgerState, exceptNonce?: string): string {
+export function reservedAtomic(state: LedgerState): string {
   let total = 0n;
-  for (const [nonce, held] of Object.entries(state.pending)) {
-    if (nonce !== exceptNonce) total += BigInt(held.amountAtomic);
-  }
+  for (const held of Object.values(state.pending)) total += BigInt(held.amountAtomic);
   return total.toString();
 }
 
@@ -123,8 +121,13 @@ export function release(state: LedgerState, nonce: string) {
   delete state.pending[nonce];
 }
 
+/** Simulated mode only: move the simulated balance. */
 export function debit(state: LedgerState, amountAtomic: string) {
   state.balanceAtomic = subAtomic(state.balanceAtomic, amountAtomic);
+}
+
+/** Count a settled payment against today's budget. */
+export function recordSpend(state: LedgerState, amountAtomic: string) {
   state.spentTodayAtomic = addAtomic(state.spentTodayAtomic, amountAtomic);
 }
 

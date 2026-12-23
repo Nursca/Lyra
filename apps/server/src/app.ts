@@ -4,7 +4,6 @@ import type { Express, NextFunction, Request, Response } from "express";
 import type { Server } from "node:http";
 import { executePaid, runAgent } from "./agent.js";
 import { catalogueStats, getApi, getProvider, listApis, listProviders } from "./catalogue.js";
-import { supported, settlePayment, verifyPayment } from "./facilitator.js";
 import { applyPolicy, handleMcp } from "./mcp.js";
 import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
@@ -12,9 +11,12 @@ import { registerResources } from "./resources.js";
 import { withLedger } from "./store.js";
 import { requireOwner } from "./auth.js";
 import { allowedOrigins } from "./config.js";
-import { ConfigError, payerKeys, payerPublicKey, payToAddress } from "./keys.js";
+import { ConfigError, payerPublicKey, payToAddress } from "./keys.js";
 import { formatUsdc, STELLAR, subAtomic } from "./stellar.js";
-import type { Category, OperationId, PaymentPayload, PaymentRequirements } from "./types.js";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
+import type { LedgerState, OperationId } from "./types.js";
+import { localFacilitator, NETWORK, settlementMode, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
+import { spendableBalance } from "./wallet.js";
 
 const OPERATIONS: OperationId[] = ["spot", "compare", "current", "holidays", "fees"];
 
@@ -35,7 +37,7 @@ export function createApp() {
   );
 
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "lyra", x402: 2, network: STELLAR.network });
+    res.json({ ok: true, service: "lyra", x402: 2, network: NETWORK });
   });
 
   app.get("/v1/stats", (_req, res) => {
@@ -78,22 +80,17 @@ export function createApp() {
   });
 
   app.get("/v1/wallet", async (_req, res) => {
-    const wallet = await withLedger((state) => viewWallet(state));
-    res.json(wallet);
+    res.json(await walletView());
   });
 
   app.get("/v1/policy", async (_req, res) => {
-    const wallet = await withLedger((state) => viewWallet(state));
-    res.json(wallet);
+    res.json(await walletView());
   });
 
   app.put("/v1/policy", requireOwner, async (req, res) => {
     try {
-      const wallet = await withLedger((state) => {
-        applyPolicy(state.policy, req.body ?? {});
-        return viewWallet(state);
-      });
-      res.json(wallet);
+      await withLedger((state) => applyPolicy(state.policy, req.body ?? {}));
+      res.json(await walletView());
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : "Invalid policy." });
     }
@@ -113,33 +110,41 @@ export function createApp() {
     res.json(receipt);
   });
 
+  // LYRA's own facilitator, when it runs in-process. Verify is read-only and public;
+  // settle submits a fee-sponsored transaction, so only the owner may call it.
+  const facilitatorOr404 = (res: express.Response) => {
+    const facilitator = localFacilitator();
+    if (!facilitator) res.status(404).json({ error: "LYRA settles through an external facilitator." });
+    return facilitator;
+  };
+
   app.get("/v1/facilitator/supported", (_req, res) => {
-    res.json(supported());
+    const facilitator = facilitatorOr404(res);
+    if (facilitator) res.json(facilitator.getSupported());
   });
 
   app.post("/v1/facilitator/verify", async (req, res) => {
+    const facilitator = facilitatorOr404(res);
+    if (!facilitator) return;
     const payload = req.body?.paymentPayload as PaymentPayload | undefined;
     const requirements = req.body?.paymentRequirements as PaymentRequirements | undefined;
     if (!payload || !requirements) {
       res.status(400).json({ isValid: false, invalidReason: "invalid_payload", invalidMessage: "paymentPayload and paymentRequirements are required." });
       return;
     }
-    res.json(await verifyPayment(payload, requirements));
+    res.json(await facilitator.verify(payload, requirements));
   });
 
   app.post("/v1/facilitator/settle", requireOwner, async (req, res) => {
+    const facilitator = facilitatorOr404(res);
+    if (!facilitator) return;
     const payload = req.body?.paymentPayload as PaymentPayload | undefined;
     const requirements = req.body?.paymentRequirements as PaymentRequirements | undefined;
     if (!payload || !requirements) {
-      res.status(400).json({ success: false, errorReason: "invalid_payload", transaction: "", network: STELLAR.network });
+      res.status(400).json({ success: false, errorReason: "invalid_payload", transaction: "", network: NETWORK });
       return;
     }
-    res.json(
-      await settlePayment(payload, requirements, {
-        resourceUrl: String(req.body?.resourceUrl ?? ""),
-        description: String(req.body?.description ?? "external settle"),
-      }),
-    );
+    res.json(await facilitator.settle(payload, requirements));
   });
 
   registerResources(app);
@@ -181,9 +186,8 @@ export function createApp() {
     }
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(params)) clean[key] = String(value);
-    const keys = payerKeys();
     const origin = serviceOrigin(app.locals.origin);
-    const paid = await executePaid({ origin, api, operation, params: clean, secret: keys.secret, from: keys.publicKey });
+    const paid = await executePaid({ origin, api, operation, params: clean });
     res.status(paid.status === "completed" ? 200 : 402).json(paid);
   });
 
@@ -239,30 +243,28 @@ function forwardAsyncErrors(app: Express) {
   }
 }
 
-function viewWallet(state: {
-  balanceAtomic: string;
-  spentTodayAtomic: string;
-  spentDate: string;
-  policy: {
-    dailyBudgetAtomic: string;
-    maxPerRequestAtomic: string;
-    confirmationLineAtomic: string;
-    autonomousCategories: Category[];
-    paused: boolean;
-  };
-}) {
+async function walletView() {
+  const balance = await spendableBalance();
+  const state = await withLedger((current) => structuredClone(current));
+  return viewWallet(state, balance);
+}
+
+function viewWallet(state: LedgerState, balanceAtomic: string | null | undefined) {
   const remaining = subAtomic(state.policy.dailyBudgetAtomic, state.spentTodayAtomic);
+  const balance = balanceAtomic ?? "0";
   return {
     accountId: payerPublicKey(),
     merchantId: payToAddress(),
-    network: STELLAR.network,
+    network: NETWORK,
     asset: "USDC",
-    assetContract: STELLAR.testnet.contract,
-    issuer: STELLAR.testnet.issuer,
+    assetContract: USDC_CONTRACT,
+    issuer: USDC_ISSUER,
     decimals: STELLAR.decimals,
-    settlementMode: "local-facilitator",
-    balanceAtomic: state.balanceAtomic,
-    balanceUsdc: formatUsdc(state.balanceAtomic),
+    settlementMode: settlementMode(),
+    hasUsdc: balanceAtomic !== null,
+    balanceKnown: balanceAtomic !== undefined,
+    balanceAtomic: balance,
+    balanceUsdc: formatUsdc(balance),
     spentTodayAtomic: state.spentTodayAtomic,
     spentTodayUsdc: formatUsdc(state.spentTodayAtomic),
     spentDate: state.spentDate,

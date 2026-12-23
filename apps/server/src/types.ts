@@ -1,3 +1,5 @@
+import type { PaymentPayload, PaymentRequired, SettleResponse } from "@x402/core/types";
+
 export const CATEGORIES = [
   "finance",
   "weather",
@@ -68,9 +70,9 @@ export type Policy = {
 export type Receipt = {
   id: string;
   createdAt: string;
-  network: "stellar:testnet";
-  scheme: "exact";
-  x402Version: 2;
+  network: string;
+  scheme: string;
+  x402Version: number;
   asset: "USDC";
   assetContract: string;
   issuer: string;
@@ -78,15 +80,15 @@ export type Receipt = {
   amountUsdc: string;
   payer: string;
   payTo: string;
-  nonce: string;
   resourceUrl: string;
   serviceName: string;
   apiSlug: string;
   operation: OperationId;
   category: Category;
-  settlementMode: "local-facilitator";
-  transaction: "";
-  signature: string;
+  settlementMode: "testnet" | "simulated";
+  /** Stellar transaction hash. Empty only in simulated mode. */
+  transaction: string;
+  explorerUrl: string | null;
   description: string;
 };
 
@@ -101,91 +103,6 @@ export type LedgerState = {
   /** Payments verified and held while the upstream call runs, keyed by nonce. */
   pending: Record<string, Reservation>;
   receipts: Receipt[];
-};
-
-export type PaymentRequirements = {
-  scheme: "exact";
-  network: "stellar:testnet";
-  amount: string;
-  asset: string;
-  payTo: string;
-  maxTimeoutSeconds: number;
-  extra: {
-    name: "USDC";
-    decimals: 7;
-    assetTransferMethod: "soroban-auth-entry";
-    paymentFlow: "authorization";
-    category: Category;
-    service: string;
-    slug: string;
-    operation: OperationId;
-    facilitator: string;
-    issuer: string;
-  };
-};
-
-export type ResourceInfo = {
-  url: string;
-  description: string;
-  mimeType: "application/json";
-  serviceName: string;
-  tags: string[];
-};
-
-export type PaymentRequired = {
-  x402Version: 2;
-  error?: string;
-  resource: ResourceInfo;
-  accepts: PaymentRequirements[];
-  extensions: Record<string, unknown>;
-};
-
-export type Authorization = {
-  from: string;
-  to: string;
-  value: string;
-  validAfter: string;
-  validBefore: string;
-  nonce: string;
-  asset: string;
-  network: "stellar:testnet";
-  function: "transfer";
-};
-
-export type PaymentPayload = {
-  x402Version: 2;
-  resource?: ResourceInfo;
-  accepted: PaymentRequirements;
-  payload: {
-    signature: string;
-    signatureScheme: "ed25519-demo";
-    authorization: Authorization;
-  };
-  extensions: Record<string, unknown>;
-};
-
-export type VerifyResponse = {
-  isValid: boolean;
-  invalidReason?: string;
-  invalidMessage?: string;
-  payer?: string;
-};
-
-export type SettleResponse = {
-  success: boolean;
-  errorReason?: string;
-  errorMessage?: string;
-  payer?: string;
-  transaction: string;
-  network: "stellar:testnet";
-  amount?: string;
-  extensions?: {
-    lyra: {
-      receiptId: string;
-      settlementMode: "local-facilitator";
-      note: string;
-    };
-  };
 };
 
 export type StepId =
@@ -226,7 +143,7 @@ export type AgentResult = {
   protocol: {
     paymentRequired: PaymentRequired | null;
     paymentSignature: PaymentPayload | null;
-    verify: VerifyResponse | null;
+    verify: { isValid: boolean; invalidReason?: string; invalidMessage?: string; payer?: string } | null;
     settle: SettleResponse | null;
   } | null;
 };

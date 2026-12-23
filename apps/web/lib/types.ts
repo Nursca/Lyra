@@ -54,7 +54,9 @@ export type Wallet = {
   asset: string;
   assetContract: string;
   issuer: string;
-  settlementMode: string;
+  settlementMode: "testnet" | "simulated";
+  hasUsdc: boolean;
+  balanceKnown: boolean;
   balanceUsdc: string;
   spentTodayUsdc: string;
   remainingBudgetUsdc: string;
@@ -80,14 +82,14 @@ export type Receipt = {
   amountUsdc: string;
   payer: string;
   payTo: string;
-  nonce: string;
   resourceUrl: string;
   serviceName: string;
   apiSlug: string;
   operation: string;
   category: string;
-  settlementMode: string;
+  settlementMode: "testnet" | "simulated";
   transaction: string;
+  explorerUrl: string | null;
   description: string;
 };
 

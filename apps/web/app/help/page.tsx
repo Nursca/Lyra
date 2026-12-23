@@ -40,14 +40,14 @@ export default function HelpPage() {
           <span className="num">05</span>
           <div>
             <h3>Execution</h3>
-            <p>The facilitator verifies the signature without moving funds, the adapter calls upstream, and only then is the debit recorded. A failed upstream call is not charged.</p>
+            <p>The facilitator verifies the signed Soroban authorization without moving funds, the adapter calls upstream, and only then does the facilitator submit the USDC transfer to Stellar. A failed upstream call is never charged.</p>
           </div>
         </li>
         <li data-state="done">
           <span className="num">06</span>
           <div>
             <h3>Receipt</h3>
-            <p>You receive the data, the API that was used, and a receipt. The x402 transaction field is empty in this deployment because settlement is local.</p>
+            <p>You receive the data, the API that was used, and a receipt with the Stellar transaction hash and a link to verify it on Stellar Expert.</p>
           </div>
         </li>
       </ol>

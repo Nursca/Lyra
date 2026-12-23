@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { apiGet } from "@/lib/api";
 import type { Receipt } from "@/lib/types";
+import { settlementLabel } from "@/lib/settlement";
 
 export const dynamic = "force-dynamic";
 
@@ -22,10 +23,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
     ["x402", String(receipt.x402Version)],
     ["Payer", receipt.payer],
     ["Payee", receipt.payTo],
-    ["Nonce", receipt.nonce],
     ["Resource", receipt.resourceUrl],
-    ["Settlement", receipt.settlementMode],
-    ["Transaction", receipt.transaction === "" ? "Empty. No transaction was broadcast." : receipt.transaction],
+    ["Settlement", settlementLabel(receipt.settlementMode)],
+    ["Transaction", receipt.transaction || "None. Simulated settlement does not broadcast."],
   ];
   return (
     <main className="page">
@@ -42,6 +42,13 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
           </div>
         ))}
       </dl>
+      {receipt.explorerUrl && (
+        <p style={{ marginTop: "1.6rem" }}>
+          <a className="btn" href={receipt.explorerUrl} target="_blank" rel="noreferrer">
+            Verify on Stellar Expert
+          </a>
+        </p>
+      )}
     </main>
   );
 }

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { Keypair, StrKey } from "@stellar/stellar-base";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { isProduction } from "./config.js";
 import { dataDir } from "./store.js";
 
