@@ -10,6 +10,7 @@ import type { AgentEvent, AgentResult, ApiRecord, CandidateView, OperationId, Re
 import { addReceipt, recordSpend, release, reserve } from "./store.js";
 import { explorerUrl, forgetBalance, payerClient, settlementMode } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
+import { payToAddress } from "./keys.js";
 
 const STEP_TITLES = {
   instruction: "Instruction",
@@ -322,6 +323,12 @@ export async function executePaid(input: {
     return refused("The provider does not accept Stellar testnet USDC.", paymentRequired, { status: "unsupported" });
   }
   const summary = { amountUsdc: formatUsdc(requirements.amount), paymentRequired };
+
+  // The agent only pays LYRA's own resources: any other payee means the origin is wrong.
+  if (requirements.payTo !== payToAddress()) {
+    const reason = "The resource asked to be paid to an unknown account. Nothing was signed.";
+    return refused(reason, paymentRequired, { status: "refused", reason, payTo: requirements.payTo, ...summary });
+  }
 
   // Never pay more than the catalogue lists for this operation.
   if (BigInt(requirements.amount) > BigInt(op.priceAtomic)) {
