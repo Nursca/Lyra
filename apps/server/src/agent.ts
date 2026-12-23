@@ -14,7 +14,7 @@ import type {
   SettleResponse,
 } from "./types.js";
 import { buildPayload, decodeHeader, encodeHeader } from "./x402.js";
-import { payerKeys } from "./keys.js";
+import { payerKeys, payToAddress } from "./keys.js";
 
 const STEP_TITLES = {
   instruction: "Instruction",
@@ -334,6 +334,17 @@ export async function executePaid(input: {
   }
   const paymentRequired = decodeHeader<PaymentRequired>(requiredHeader);
   const requirements = paymentRequired.accepts[0];
+  // The agent only pays LYRA's own resources: anything else means the origin is wrong.
+  if (requirements.payTo !== payToAddress()) {
+    return {
+      status: "blocked",
+      message: "The resource asked to be paid to an unknown account. Nothing was signed.",
+      data: null,
+      receipt: null,
+      protocol: { paymentRequired, paymentSignature: null, verify: null, settle: null },
+      paymentDetail: { status: "refused", reason: "unexpected payTo", payTo: requirements.payTo },
+    };
+  }
   const paymentSignature: PaymentPayload = buildPayload({
     secret: input.secret,
     from: input.from,
