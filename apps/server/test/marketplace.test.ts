@@ -276,3 +276,15 @@ test("the wallet reports simulated mode honestly outside testnet", async () => {
     assert.equal(receipt.explorerUrl, null);
   }
 });
+
+test("the API answers under the public /api prefix as well as without it", async () => {
+  for (const route of ["/health", "/api/health", "/api/v1/stats", "/api/v1/catalogue?q=weather"]) {
+    const response = await fetch(`${base}${route}`);
+    assert.equal(response.status, 200, route);
+  }
+  const prefixed = await fetch(`${base}/api/v1/resources/fees`);
+  assert.equal(prefixed.status, 402);
+  const body = (await prefixed.json()) as { resource: { url: string } };
+  assert.ok(!body.resource.url.includes("/api/api/"), body.resource.url);
+  assert.match(body.resource.url, /\/v1\/resources\/fees$/);
+});
