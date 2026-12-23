@@ -5,16 +5,10 @@
       "root": "apps/server",
       "framework": "express",
       "entrypoint": "src/app.ts",
-      "routes": [
+      "rewrites": [
         {
-          "src": "/api/(.*)",
-          "transforms": [
-            {
-              "type": "request.path",
-              "op": "set",
-              "args": "/$1"
-            }
-          ]
+          "source": "/api/:path(.*)?",
+          "destination": "/:path"
         }
       ]
     },

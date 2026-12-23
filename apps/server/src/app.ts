@@ -24,6 +24,15 @@ export function createApp() {
   const app = express();
   forwardAsyncErrors(app);
   app.disable("x-powered-by");
+  // Public traffic reaches the API under /api (see vercel.json). Strip the prefix here too,
+  // so routing works whether or not the platform rewrites the path. No route starts with /api.
+  app.use((req, _res, next) => {
+    if (req.url === "/api" || req.url.startsWith("/api/") || req.url.startsWith("/api?")) {
+      req.url = req.url.slice(4) || "/";
+      if (!req.url.startsWith("/")) req.url = `/${req.url}`;
+    }
+    next();
+  });
   app.use(express.json({ limit: "256kb" }));
   const origins = allowedOrigins();
   app.use(

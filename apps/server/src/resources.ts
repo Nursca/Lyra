@@ -71,7 +71,8 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   const server = await resourceServer();
   const origin = serviceOrigin(app.locals.origin);
   const resource = {
-    url: `${origin}${req.originalUrl}`,
+    // req.url has any /api prefix stripped; origin already carries it on Vercel.
+    url: `${origin}${req.url}`,
     description: operation.title,
     mimeType: "application/json",
     serviceName: api.name.slice(0, 32),
