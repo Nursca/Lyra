@@ -6,7 +6,7 @@ export function Footer() {
       <div>
         <div className="mark">LYRA</div>
         <p>Discover. Pay. Execute.</p>
-        <p>A Stellar-native access layer for agents. This deployment settles on a local x402 facilitator and does not broadcast to the network.</p>
+        <p>A Stellar-native access layer for agents. Payments settle in testnet USDC through x402, and every receipt links to its transaction.</p>
       </div>
       <div>
         <strong>MARKETPLACE</strong>

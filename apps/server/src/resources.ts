@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
+import {
+  decodePaymentSignatureHeader,
+  encodePaymentRequiredHeader,
+  encodePaymentResponseHeader,
+} from "@x402/core/http";
+import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
 import { getApi } from "./catalogue.js";
-import { releasePayment, reservePayment, settlePayment } from "./facilitator.js";
 import { payToAddress } from "./keys.js";
 import { takeRate } from "./rates.js";
-import type { OperationId, PaymentPayload, PaymentRequired } from "./types.js";
+import { NETWORK, USDC_CONTRACT, resourceServer } from "./settlement.js";
+import type { OperationId } from "./types.js";
 import { ecbCompare, ecbSpot, feeSnapshot, meridianCompare, meridianSpot, nextHolidays, currentWeather, UpstreamError } from "./upstream.js";
 import { serviceOrigin } from "./origin.js";
-import { buildPaymentRequired, buildRequirements, decodeHeader, encodeHeader } from "./x402.js";
 
 type Spec = {
   slug: string;
@@ -43,6 +49,31 @@ export function registerResources(app: Express) {
   }
 }
 
+/**
+ * Payments in flight, keyed by a hash of the PAYMENT-SIGNATURE header. A second
+ * request carrying the same payment is refused before the upstream runs.
+ * Per-instance for now; it moves to the database with the ledger.
+ */
+const inFlight = new Map<string, number>();
+
+function hold(key: string, seconds: number): boolean {
+  const now = Date.now();
+  for (const [held, until] of inFlight) if (until < now) inFlight.delete(held);
+  if (inFlight.has(key)) return false;
+  inFlight.set(key, now + seconds * 1000);
+  return true;
+}
+
+function sameTerms(accepted: PaymentRequirements | undefined, expected: PaymentRequirements): string | null {
+  if (!accepted) return "payment does not say which requirements it accepts";
+  if (accepted.scheme !== expected.scheme) return "scheme mismatch";
+  if (accepted.network !== expected.network) return "network mismatch";
+  if (accepted.amount !== expected.amount) return "amount mismatch";
+  if (accepted.asset !== expected.asset) return "asset mismatch";
+  if (accepted.payTo !== expected.payTo) return "payTo mismatch";
+  return null;
+}
+
 async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   const api = getApi(spec.slug);
   const operation = api?.operations.find((item) => item.id === spec.operation);
@@ -51,83 +82,93 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
     return;
   }
 
+  const server = await resourceServer();
   const origin = serviceOrigin(app.locals.origin);
-  const resourceUrl = `${origin}${req.originalUrl}`;
-  const requirements = buildRequirements({
-    amount: operation.priceAtomic,
+  const resource = {
+    url: `${origin}${req.originalUrl}`,
+    description: operation.title,
+    mimeType: "application/json",
+    serviceName: api.name.slice(0, 32),
+    tags: api.tags.slice(0, 5).map((tag) => tag.slice(0, 32)),
+  };
+  const [requirements] = await server.buildPaymentRequirements({
+    scheme: "exact",
+    network: NETWORK,
     payTo: payToAddress(),
-    category: api.category,
-    service: api.name,
-    slug: api.slug,
-    operation: operation.id,
-  });
-  const paymentRequired: PaymentRequired = buildPaymentRequired({
-    resource: {
-      url: resourceUrl,
-      description: operation.title,
-      mimeType: "application/json",
-      serviceName: api.name.slice(0, 32),
-      tags: api.tags.slice(0, 5).map((tag) => tag.slice(0, 32)),
+    price: {
+      amount: operation.priceAtomic,
+      asset: USDC_CONTRACT,
+      extra: { lyra: { slug: api.slug, operation: operation.id, category: api.category } },
     },
-    requirements,
-    error: "PAYMENT-SIGNATURE header is required",
+    maxTimeoutSeconds: 60,
   });
+
+  const refuse = async (status: number, error: string, extra: Record<string, unknown> = {}) => {
+    const required = await server.createPaymentRequiredResponse([requirements], resource, error);
+    res.set("PAYMENT-REQUIRED", encodePaymentRequiredHeader(required));
+    res.status(status).json({ ...required, ...extra });
+  };
 
   const presented = req.header("payment-signature");
   if (!presented) {
-    res.set("PAYMENT-REQUIRED", encodeHeader(paymentRequired));
-    res.status(402).json(paymentRequired);
+    await refuse(402, "PAYMENT-SIGNATURE header is required");
     return;
   }
 
   let payload: PaymentPayload;
   try {
-    payload = decodeHeader<PaymentPayload>(presented);
+    payload = decodePaymentSignatureHeader(presented);
   } catch {
-    res.status(400).json({ error: "PAYMENT-SIGNATURE is not valid base64 JSON." });
+    res.status(400).json({ error: "PAYMENT-SIGNATURE is not a valid x402 payment payload." });
     return;
   }
 
-  const verified = await reservePayment(payload, requirements);
-  if (!verified.isValid) {
-    const refused = buildPaymentRequired({
-      resource: paymentRequired.resource,
-      requirements,
-      error: verified.invalidMessage,
-    });
-    res.set("PAYMENT-REQUIRED", encodeHeader(refused));
-    res.status(402).json({ ...refused, verify: verified });
+  const mismatch = sameTerms(payload.accepted, requirements);
+  if (mismatch) {
+    await refuse(402, mismatch, { verify: { isValid: false, invalidReason: "invalid_payload", invalidMessage: mismatch } });
     return;
   }
 
-  const rate = takeRate(api.slug);
-  res.set("X-RateLimit-Limit", String(rate.limit));
-  res.set("X-RateLimit-Remaining", String(rate.remaining));
-  const nonce = payload.payload.authorization.nonce;
-  if (!rate.ok) {
-    await releasePayment(nonce);
-    res.status(429).json({ error: "rate_limited", message: "Provider rate limit reached. Nothing was settled." });
+  const key = createHash("sha256").update(presented).digest("hex");
+  if (!hold(key, requirements.maxTimeoutSeconds)) {
+    const message = "This payment is already in use by another request.";
+    await refuse(402, message, { verify: { isValid: false, invalidReason: "replay", invalidMessage: message } });
     return;
   }
 
-  let data: Record<string, unknown>;
   try {
-    data = (await spec.run(req)) as Record<string, unknown>;
-  } catch (error) {
-    await releasePayment(nonce);
-    const message = error instanceof Error ? error.message : "upstream failed";
-    res.status(502).json({ error: "upstream_error", message });
-    return;
-  }
+    const verified = await server.verifyPayment(payload, requirements);
+    if (!verified.isValid) {
+      await refuse(402, verified.invalidMessage ?? "Payment did not verify.", { verify: verified });
+      return;
+    }
 
-  const settlement = await settlePayment(payload, requirements, {
-    resourceUrl,
-    description: `${api.name} · ${operation.title}`,
-  });
-  if (!settlement.success) {
-    res.status(402).json(settlement);
-    return;
+    const rate = takeRate(api.slug);
+    res.set("X-RateLimit-Limit", String(rate.limit));
+    res.set("X-RateLimit-Remaining", String(rate.remaining));
+    if (!rate.ok) {
+      res.status(429).json({ error: "rate_limited", message: "Provider rate limit reached. Nothing was settled." });
+      return;
+    }
+
+    // Run the upstream first and settle only if it succeeded: a failed call is never charged.
+    let data: Record<string, unknown>;
+    try {
+      data = (await spec.run(req)) as Record<string, unknown>;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "upstream failed";
+      res.status(502).json({ error: "upstream_error", message });
+      return;
+    }
+
+    const settlement = await server.settlePayment(payload, requirements);
+    if (!settlement.success) {
+      res.status(402).json({ error: "settlement_failed", settlement });
+      return;
+    }
+    res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(settlement));
+    res.json({ data, settlement });
+  } finally {
+    inFlight.delete(key);
   }
-  res.set("PAYMENT-RESPONSE", encodeHeader(settlement));
-  res.json({ data, settlement });
 }

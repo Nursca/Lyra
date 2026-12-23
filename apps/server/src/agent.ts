@@ -3,18 +3,13 @@ import { categoryOf, interpret, operationOf, searchQuery, type Intent } from "./
 import { policyDenial } from "./policy.js";
 import { withLedger } from "./store.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
-import type {
-  AgentEvent,
-  AgentResult,
-  ApiRecord,
-  CandidateView,
-  OperationId,
-  PaymentPayload,
-  PaymentRequired,
-  SettleResponse,
-} from "./types.js";
-import { buildPayload, decodeHeader, encodeHeader } from "./x402.js";
-import { payerKeys } from "./keys.js";
+import { USDC_ISSUER } from "./settlement.js";
+import { randomBytes } from "node:crypto";
+import type { PaymentPayload, PaymentRequired, SettleResponse } from "@x402/core/types";
+import type { AgentEvent, AgentResult, ApiRecord, CandidateView, OperationId, Receipt } from "./types.js";
+import { addReceipt, recordSpend, release, reserve } from "./store.js";
+import { explorerUrl, forgetBalance, payerClient, settlementMode } from "./settlement.js";
+import { spendableBalance } from "./wallet.js";
 
 const STEP_TITLES = {
   instruction: "Instruction",
@@ -74,12 +69,13 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
     },
   };
 
+  const balance = await spendableBalance();
   const ledger = await withLedger((state) => ({
     policy: state.policy,
-    balanceAtomic: state.balanceAtomic,
+    // An unknown balance (Horizon unreachable) does not rule candidates out.
+    balanceAtomic: balance === undefined ? "1000000000000" : (balance ?? "0"),
     spentTodayAtomic: state.spentTodayAtomic,
   }));
-  const keys = payerKeys();
 
   const operation = operationOf(intent) as OperationId;
   let candidates = [...pool.values()].map((api) =>
@@ -138,8 +134,6 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
     api,
     operation,
     params: paramsFor(intent),
-    secret: keys.secret,
-    from: keys.publicKey,
   });
 
   yield { type: "step", step: "payment", title: STEP_TITLES.payment, detail: paid.paymentDetail };
@@ -303,135 +297,169 @@ export async function executePaid(input: {
   api: ApiRecord;
   operation: OperationId;
   params: Record<string, string>;
-  secret: string;
-  from: string;
 }): Promise<Paid> {
   const op = input.api.operations.find((item) => item.id === input.operation);
   if (!op) {
-    return {
-      status: "blocked",
-      message: "That operation is not executable.",
-      data: null,
-      receipt: null,
-      protocol: null,
-      paymentDetail: { status: "skipped" },
-    };
+    return refused("That operation is not executable.", null, { status: "skipped" });
   }
+  const client = payerClient();
   const url = new URL(op.path, input.origin);
   for (const [key, value] of Object.entries(input.params)) url.searchParams.set(key, value);
+
   const first = await fetch(url);
-  const requiredHeader = first.headers.get("payment-required");
-  const requiredBody = (await first.json()) as PaymentRequired;
-  if (first.status !== 402 || !requiredHeader) {
-    return {
-      status: "blocked",
-      message: "The resource did not return HTTP 402.",
-      data: null,
-      receipt: null,
-      protocol: { paymentRequired: requiredBody, paymentSignature: null, verify: null, settle: null },
-      paymentDetail: { status: "unexpected", http: first.status },
-    };
+  const firstBody = await first.json().catch(() => null);
+  if (first.status !== 402) {
+    return refused("The resource did not answer HTTP 402.", null, { status: "unexpected", http: first.status });
   }
-  const paymentRequired = decodeHeader<PaymentRequired>(requiredHeader);
-  const requirements = paymentRequired.accepts[0];
-  const paymentSignature: PaymentPayload = buildPayload({
-    secret: input.secret,
-    from: input.from,
-    requirements,
-    resource: paymentRequired.resource,
+  let paymentRequired: PaymentRequired;
+  try {
+    paymentRequired = client.getPaymentRequiredResponse((name) => first.headers.get(name), firstBody);
+  } catch {
+    return refused("The 402 response did not carry valid x402 payment requirements.", null, { status: "unexpected", http: 402 });
+  }
+  const requirements = paymentRequired.accepts.find((item) => item.network === "stellar:testnet" && item.scheme === "exact");
+  if (!requirements) {
+    return refused("The provider does not accept Stellar testnet USDC.", paymentRequired, { status: "unsupported" });
+  }
+  const summary = { amountUsdc: formatUsdc(requirements.amount), paymentRequired };
+
+  // Never pay more than the catalogue lists for this operation.
+  if (BigInt(requirements.amount) > BigInt(op.priceAtomic)) {
+    const reason = `The provider asked ${formatUsdc(requirements.amount)} USDC; the catalogue lists ${formatUsdc(op.priceAtomic)} USDC.`;
+    return refused(reason, paymentRequired, { status: "refused", http: 402, reason, ...summary });
+  }
+
+  // The spending policy is the authorization boundary: check it and reserve the
+  // amount atomically, before anything is signed.
+  const reservation = `pay_${randomBytes(8).toString("hex")}`;
+  const balance = await spendableBalance();
+  const denial = await withLedger((state) => {
+    const found = policyDenial(state, { amountAtomic: requirements.amount, category: input.api.category }, balance);
+    if (!found) reserve(state, reservation, requirements.amount, Math.floor(Date.now() / 1000) + 300);
+    return found;
   });
-
-  const precheck = await withLedger((state) => policyDenial(state, requirements));
-  if (precheck) {
+  if (denial) {
     return {
-      status: "blocked",
-      message: precheck.invalidMessage ?? "Spending policy refused the payment.",
-      data: null,
-      receipt: null,
-      protocol: { paymentRequired, paymentSignature: null, verify: precheck, settle: null },
-      paymentDetail: {
-        status: "refused",
-        http: 402,
-        amountUsdc: formatUsdc(requirements.amount),
-        reason: precheck.invalidMessage,
-        paymentRequired,
-      },
+      ...refused(denial.invalidMessage, paymentRequired, { status: "refused", http: 402, reason: denial.invalidMessage, ...summary }),
+      protocol: { paymentRequired, paymentSignature: null, verify: { isValid: false, ...denial }, settle: null },
     };
   }
 
-  const second = await fetch(url, {
-    headers: { "PAYMENT-SIGNATURE": encodeHeader(paymentSignature) },
-  });
-  const responseHeader = second.headers.get("payment-response");
-  const body = (await second.json()) as {
-    data?: Record<string, unknown>;
-    settlement?: SettleResponse;
-    error?: string;
-    message?: string;
-    verify?: { isValid: boolean; invalidMessage?: string };
-  };
-
-  if (second.status === 502) {
-    return {
-      status: "upstream_error",
-      message: body.message ?? "The upstream API failed. Nothing was settled.",
-      data: null,
-      receipt: null,
-      protocol: { paymentRequired, paymentSignature, verify: { isValid: true }, settle: null },
-      paymentDetail: {
-        status: "verified_not_settled",
-        http: 402,
-        amountUsdc: formatUsdc(requirements.amount),
-        paymentRequired,
-      },
+  let paymentSignature: PaymentPayload | null = null;
+  try {
+    paymentSignature = await client.createPaymentPayload(paymentRequired);
+    const second = await fetch(url, { headers: client.encodePaymentSignatureHeader(paymentSignature) });
+    const body = (await second.json().catch(() => ({}))) as {
+      data?: Record<string, unknown>;
+      settlement?: SettleResponse;
+      error?: string;
+      message?: string;
+      verify?: { isValid: boolean; invalidReason?: string; invalidMessage?: string };
     };
-  }
 
-  if (!second.ok || !responseHeader || !body.settlement?.success) {
-    const reason = body.verify?.invalidMessage ?? body.message ?? body.error ?? "Payment was not accepted.";
-    return {
-      status: "blocked",
-      message: reason,
-      data: null,
-      receipt: null,
-      protocol: {
-        paymentRequired,
-        paymentSignature,
-        verify: body.verify ?? null,
-        settle: body.settlement ?? null,
-      },
-      paymentDetail: { status: "rejected", http: second.status, reason, paymentRequired },
-    };
-  }
+    if (second.status === 502) {
+      return {
+        status: "upstream_error",
+        message: body.message ?? "The upstream API failed. Nothing was settled.",
+        data: null,
+        receipt: null,
+        protocol: { paymentRequired, paymentSignature, verify: { isValid: true }, settle: null },
+        paymentDetail: { status: "verified_not_settled", http: 502, ...summary },
+      };
+    }
 
-  const settle = decodeHeader<SettleResponse>(responseHeader);
-  const receiptId = settle.extensions?.lyra.receiptId ?? null;
-  const receipt = receiptId
-    ? await withLedger((state) => state.receipts.find((item) => item.id === receiptId) ?? null)
-    : null;
+    let settle: SettleResponse | null = null;
+    try {
+      settle = second.ok ? client.getPaymentSettleResponse((name) => second.headers.get(name)) : null;
+    } catch {
+      settle = null;
+    }
+    if (!second.ok || !settle?.success) {
+      const reason =
+        body.verify?.invalidMessage ?? body.settlement?.errorMessage ?? body.settlement?.errorReason ?? body.message ?? body.error ?? "Payment was not accepted.";
+      return {
+        status: "blocked",
+        message: reason,
+        data: null,
+        receipt: null,
+        protocol: { paymentRequired, paymentSignature, verify: body.verify ?? null, settle: body.settlement ?? settle },
+        paymentDetail: { status: "rejected", http: second.status, reason, paymentRequired },
+      };
+    }
 
-  return {
-    status: "completed",
-    message: "Settled.",
-    data: body.data ?? null,
-    receipt,
-    protocol: {
-      paymentRequired,
-      paymentSignature,
-      verify: { isValid: true, payer: settle.payer },
-      settle,
-    },
-    paymentDetail: {
-      status: "settled",
-      challenge: 402,
-      settledHttp: 200,
-      amountUsdc: formatUsdc(requirements.amount),
+    const mode = settlementMode();
+    const receipt: Receipt = {
+      id: `rec_${randomBytes(8).toString("hex")}`,
+      createdAt: new Date().toISOString(),
       network: requirements.network,
-      asset: requirements.asset,
+      scheme: requirements.scheme,
+      x402Version: paymentRequired.x402Version,
+      asset: "USDC",
+      assetContract: requirements.asset,
+      issuer: USDC_ISSUER,
+      amountAtomic: settle.amount ?? requirements.amount,
+      amountUsdc: formatUsdc(settle.amount ?? requirements.amount),
+      payer: settle.payer ?? "",
       payTo: requirements.payTo,
-      receiptId,
-      settlementMode: "local-facilitator",
-      paymentRequired,
-    },
+      resourceUrl: paymentRequired.resource.url,
+      serviceName: input.api.name,
+      apiSlug: input.api.slug,
+      operation: input.operation,
+      category: input.api.category,
+      settlementMode: mode,
+      transaction: settle.transaction,
+      explorerUrl: explorerUrl(settle.transaction),
+      description: `${input.api.name} · ${op.title}`,
+    };
+    await withLedger((state) => {
+      recordSpend(state, receipt.amountAtomic);
+      addReceipt(state, receipt);
+    });
+    forgetBalance();
+
+    return {
+      status: "completed",
+      message: "Settled.",
+      data: body.data ?? null,
+      receipt,
+      protocol: { paymentRequired, paymentSignature, verify: { isValid: true, payer: settle.payer }, settle },
+      paymentDetail: {
+        status: "settled",
+        challenge: 402,
+        settledHttp: 200,
+        amountUsdc: receipt.amountUsdc,
+        network: requirements.network,
+        asset: requirements.asset,
+        payTo: requirements.payTo,
+        receiptId: receipt.id,
+        transaction: receipt.transaction,
+        explorerUrl: receipt.explorerUrl,
+        settlementMode: mode,
+        paymentRequired,
+      },
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Payment failed.";
+    return {
+      status: "blocked",
+      message: `Payment could not be completed: ${message}`,
+      data: null,
+      receipt: null,
+      protocol: { paymentRequired, paymentSignature, verify: null, settle: null },
+      paymentDetail: { status: "failed", reason: message, paymentRequired },
+    };
+  } finally {
+    await withLedger((state) => release(state, reservation));
+  }
+}
+
+function refused(message: string, paymentRequired: PaymentRequired | null, paymentDetail: Record<string, unknown>): Paid {
+  return {
+    status: "blocked",
+    message,
+    data: null,
+    receipt: null,
+    protocol: paymentRequired ? { paymentRequired, paymentSignature: null, verify: null, settle: null } : null,
+    paymentDetail,
   };
 }

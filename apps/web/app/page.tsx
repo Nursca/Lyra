@@ -100,7 +100,7 @@ export default async function HomePage() {
           <IconTruck />
           <div>
             <h3>FAST SETTLEMENT</h3>
-            <p>x402 on Stellar, about five seconds when broadcast.</p>
+            <p>x402 on Stellar testnet, with a transaction hash you can check.</p>
           </div>
         </article>
         <article>

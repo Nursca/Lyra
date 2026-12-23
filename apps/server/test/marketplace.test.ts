@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
-import type { PaymentRequired } from "../src/types";
 
 process.env.LYRA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "lyra-"));
 process.env.LYRA_OWNER_TOKEN = "test-owner-token";
@@ -46,14 +45,13 @@ test("an unprotected resource answers 402 with a Stellar USDC requirement", asyn
   assert.ok(header);
   const required = JSON.parse(Buffer.from(header, "base64").toString("utf8")) as {
     x402Version: number;
-    accepts: Array<{ scheme: string; network: string; asset: string; amount: string; extra: { name: string } }>;
+    accepts: Array<{ scheme: string; network: string; asset: string; amount: string }>;
   };
   assert.equal(required.x402Version, 2);
   assert.equal(required.accepts[0].scheme, "exact");
   assert.equal(required.accepts[0].network, "stellar:testnet");
   assert.equal(required.accepts[0].asset, "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA");
   assert.equal(required.accepts[0].amount, "30000");
-  assert.equal(required.accepts[0].extra.name, "USDC");
 });
 
 test("the agent compares USD and NGN with yesterday and settles one receipt", async () => {
@@ -87,7 +85,7 @@ test("the agent compares USD and NGN with yesterday and settles one receipt", as
   assert.match(body.result.answer, /NGN/);
   assert.equal(body.result.receipt?.amountAtomic, "30000");
   assert.equal(body.result.receipt?.transaction, "");
-  assert.equal(body.result.receipt?.settlementMode, "local-facilitator");
+  assert.equal(body.result.receipt?.settlementMode, "simulated");
   assert.equal(body.result.receipt?.network, "stellar:testnet");
   assert.equal(body.result.protocol?.settle?.success, true);
   const afterWallet = await (await fetch(`${base}/v1/wallet`)).json() as { balanceAtomic: string };
@@ -106,19 +104,7 @@ test("a cheaper ECB adapter wins for USD/EUR", async () => {
 });
 
 test("replayed payment signatures are rejected and not charged twice", async () => {
-  const { buildPayload, encodeHeader, decodeHeader } = await import("../src/x402");
-  const open = await fetch(`${base}/v1/resources/fees`);
-  assert.equal(open.status, 402);
-  const required = decodeHeader<PaymentRequired>(open.headers.get("payment-required") ?? "");
-  const { payerKeys } = await import("../src/keys");
-  const keys = payerKeys();
-  const payload = buildPayload({
-    secret: keys.secret,
-    from: keys.publicKey,
-    requirements: required.accepts[0],
-    resource: required.resource,
-  });
-  const header = encodeHeader(payload);
+  const header = await signedPayment("/v1/resources/fees");
   const paid = await fetch(`${base}/v1/resources/fees`, { headers: { "PAYMENT-SIGNATURE": header } });
   assert.equal(paid.status, 200);
   const again = await fetch(`${base}/v1/resources/fees`, { headers: { "PAYMENT-SIGNATURE": header } });
@@ -179,15 +165,13 @@ test("MCP lists tools and can search", async () => {
 });
 
 async function signedPayment(resourcePath: string) {
-  const { buildPayload, encodeHeader, decodeHeader } = await import("../src/x402");
-  const { payerKeys } = await import("../src/keys");
+  const { payerClient } = await import("../src/settlement");
+  const client = payerClient();
   const open = await fetch(`${base}${resourcePath}`);
   assert.equal(open.status, 402);
-  const required = decodeHeader<PaymentRequired>(open.headers.get("payment-required") ?? "");
-  const keys = payerKeys();
-  return encodeHeader(
-    buildPayload({ secret: keys.secret, from: keys.publicKey, requirements: required.accepts[0], resource: required.resource }),
-  );
+  const required = client.getPaymentRequiredResponse((name) => open.headers.get(name), await open.json());
+  const payload = await client.createPaymentPayload(required);
+  return client.encodePaymentSignatureHeader(payload)["PAYMENT-SIGNATURE"];
 }
 
 test("spending and policy routes refuse callers without the owner key", async () => {
@@ -260,4 +244,31 @@ test("a failed upstream call releases the held payment without charging", async 
   // The same authorization is usable again because nothing settled.
   const retried = await fetch(`${base}/v1/resources/holidays?country=Nigeria`, { headers: { "PAYMENT-SIGNATURE": header } });
   assert.equal(retried.status, 200);
+});
+
+test("402 challenges use the official Stellar x402 requirements", async () => {
+  const response = await fetch(`${base}/v1/resources/fees`);
+  const required = (await response.json()) as {
+    accepts: Array<{ scheme: string; network: string; asset: string; payTo: string; extra: Record<string, unknown> }>;
+  };
+  const accept = required.accepts[0];
+  assert.equal(accept.scheme, "exact");
+  assert.equal(accept.network, "stellar:testnet");
+  assert.equal(accept.asset, "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA");
+  assert.equal(accept.extra.areFeesSponsored, true);
+  assert.match(accept.payTo, /^G[A-Z2-7]{55}$/);
+});
+
+test("the wallet reports simulated mode honestly outside testnet", async () => {
+  const wallet = (await (await fetch(`${base}/v1/wallet`)).json()) as { settlementMode: string };
+  assert.equal(wallet.settlementMode, "simulated");
+  const receipts = (await (await fetch(`${base}/v1/receipts`)).json()) as {
+    receipts: Array<{ settlementMode: string; transaction: string; explorerUrl: string | null }>;
+  };
+  assert.ok(receipts.receipts.length > 0);
+  for (const receipt of receipts.receipts) {
+    assert.equal(receipt.settlementMode, "simulated");
+    assert.equal(receipt.transaction, "");
+    assert.equal(receipt.explorerUrl, null);
+  }
 });

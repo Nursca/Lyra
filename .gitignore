@@ -9,5 +9,7 @@ apps/server/data
 apps/web/.next
 .turbo
 .env
+.env.*
+!.env.example
 .env.local
 .vercel

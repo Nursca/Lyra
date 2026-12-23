@@ -2,6 +2,8 @@ import { runAgent } from "./agent.js";
 import { getApi, searchApis } from "./catalogue.js";
 import { withLedger } from "./store.js";
 import { payerPublicKey } from "./keys.js";
+import { settlementMode } from "./settlement.js";
+import { spendableBalance } from "./wallet.js";
 import { formatUsdc, parseUsdc } from "./stellar.js";
 import { isCategory } from "./policy.js";
 import type { Category } from "./types.js";
@@ -48,7 +50,7 @@ const tools = [
   },
   {
     name: "list_receipts",
-    description: "List x402 receipts recorded by the local facilitator.",
+    description: "List the agent account's x402 receipts, with Stellar transaction hashes.",
     inputSchema: { type: "object", properties: { limit: { type: "number" } } },
   },
 ];
@@ -104,9 +106,11 @@ async function callTool(name: string, args: Record<string, unknown>, origin: str
     return done;
   }
   if (name === "get_spending_policy") {
+    const balance = await spendableBalance();
     return withLedger((state) => ({
       accountId: payerPublicKey(),
-      balanceUsdc: formatUsdc(state.balanceAtomic),
+      settlementMode: settlementMode(),
+      balanceUsdc: balance === undefined ? "unknown" : formatUsdc(balance ?? "0"),
       spentTodayUsdc: formatUsdc(state.spentTodayAtomic),
       policy: {
         dailyBudgetUsdc: formatUsdc(state.policy.dailyBudgetAtomic),

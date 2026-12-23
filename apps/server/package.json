@@ -7,10 +7,14 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "mcp": "tsx src/mcp-stdio.ts",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "testnet:setup": "tsx scripts/testnet-setup.ts",
+    "testnet:e2e": "tsx scripts/testnet-e2e.ts"
   },
   "dependencies": {
-    "@stellar/stellar-base": "^14.0.2",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "@x402/core": "~2.35.0",
+    "@x402/stellar": "~2.35.0",
     "cors": "^2.8.5",
     "express": "^4.21.2"
   },
