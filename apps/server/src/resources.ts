@@ -13,6 +13,7 @@ import { NETWORK, USDC_CONTRACT, resourceServer } from "./settlement.js";
 import type { OperationId } from "./types.js";
 import { ecbCompare, ecbSpot, feeSnapshot, meridianCompare, meridianSpot, nextHolidays, currentWeather, UpstreamError } from "./upstream.js";
 import { serviceOrigin } from "./origin.js";
+import { store } from "./store.js";
 
 type Spec = {
   slug: string;
@@ -47,21 +48,6 @@ export function registerResources(app: Express) {
   for (const spec of specs) {
     app.get(spec.path, (req, res) => gate(app, req, res, spec));
   }
-}
-
-/**
- * Payments in flight, keyed by a hash of the PAYMENT-SIGNATURE header. A second
- * request carrying the same payment is refused before the upstream runs.
- * Per-instance for now; it moves to the database with the ledger.
- */
-const inFlight = new Map<string, number>();
-
-function hold(key: string, seconds: number): boolean {
-  const now = Date.now();
-  for (const [held, until] of inFlight) if (until < now) inFlight.delete(held);
-  if (inFlight.has(key)) return false;
-  inFlight.set(key, now + seconds * 1000);
-  return true;
 }
 
 function sameTerms(accepted: PaymentRequirements | undefined, expected: PaymentRequirements): string | null {
@@ -130,7 +116,10 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   }
 
   const key = createHash("sha256").update(presented).digest("hex");
-  if (!hold(key, requirements.maxTimeoutSeconds)) {
+  // One request per payment, across every server instance: a second request carrying the
+  // same payment is refused before the upstream runs.
+  const ledger = await store();
+  if (!(await ledger.holdPayment(key, requirements.maxTimeoutSeconds))) {
     const message = "This payment is already in use by another request.";
     await refuse(402, message, { verify: { isValid: false, invalidReason: "replay", invalidMessage: message } });
     return;
@@ -169,6 +158,6 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
     res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(settlement));
     res.json({ data, settlement });
   } finally {
-    inFlight.delete(key);
+    await ledger.releasePayment(key).catch((error) => console.error("Could not release payment hold", error));
   }
 }

@@ -63,7 +63,15 @@ Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `
 
 A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization.
 
-Known limits: the ledger is still a JSON file. On Vercel it lives in `/tmp`, so it is per-instance and resets on cold start. Durable storage is the next step.
+### Storage
+
+The ledger lives in Postgres whenever `DATABASE_URL` is set, and production requires it. On Vercel it is a Neon database from the Marketplace. One row per agent account holds the policy and today's spend. Every operation that checks and then changes money state runs in one transaction holding that row (`SELECT … FOR UPDATE`): the policy check plus reservation, settlement recording, and policy changes. Concurrent requests on any number of instances can't overshoot the budget. Primary keys guard settled nonces and in-flight payment claims. Tables are created on first use.
+
+Without `DATABASE_URL`, local development and tests use a JSON file store with the same contract (`apps/server/data/ledger.json`). To run the store contract tests against Postgres in a throwaway schema:
+
+```bash
+LYRA_TEST_DATABASE_URL=postgres://... npx tsx --test apps/server/test/store.test.ts
+```
 
 ## Authorization
 

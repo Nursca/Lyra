@@ -1,13 +1,12 @@
 import { executableInCategory, getApi, searchApis } from "./catalogue.js";
 import { categoryOf, interpret, operationOf, searchQuery, type Intent } from "./intent.js";
 import { policyDenial } from "./policy.js";
-import { withLedger } from "./store.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
 import { USDC_ISSUER } from "./settlement.js";
 import { randomBytes } from "node:crypto";
 import type { PaymentPayload, PaymentRequired, SettleResponse } from "@x402/core/types";
 import type { AgentEvent, AgentResult, ApiRecord, CandidateView, OperationId, Receipt } from "./types.js";
-import { addReceipt, recordSpend, release, reserve } from "./store.js";
+import { store } from "./store.js";
 import { explorerUrl, forgetBalance, payerClient, settlementMode } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
 import { payToAddress } from "./keys.js";
@@ -71,12 +70,13 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
   };
 
   const balance = await spendableBalance();
-  const ledger = await withLedger((state) => ({
-    policy: state.policy,
+  const account = await (await store()).account();
+  const ledger = {
+    policy: account.policy,
     // An unknown balance (Horizon unreachable) does not rule candidates out.
     balanceAtomic: balance === undefined ? "1000000000000" : (balance ?? "0"),
-    spentTodayAtomic: state.spentTodayAtomic,
-  }));
+    spentTodayAtomic: account.spentTodayAtomic,
+  };
 
   const operation = operationOf(intent) as OperationId;
   let candidates = [...pool.values()].map((api) =>
@@ -340,10 +340,12 @@ export async function executePaid(input: {
   // amount atomically, before anything is signed.
   const reservation = `pay_${randomBytes(8).toString("hex")}`;
   const balance = await spendableBalance();
-  const denial = await withLedger((state) => {
-    const found = policyDenial(state, { amountAtomic: requirements.amount, category: input.api.category }, balance);
-    if (!found) reserve(state, reservation, requirements.amount, Math.floor(Date.now() / 1000) + 300);
-    return found;
+  const ledgerStore = await store();
+  const denial = await ledgerStore.reserve({
+    id: reservation,
+    amountAtomic: requirements.amount,
+    expiresAt: Math.floor(Date.now() / 1000) + 300,
+    check: (state) => policyDenial(state, { amountAtomic: requirements.amount, category: input.api.category }, balance),
   });
   if (denial) {
     return {
@@ -418,10 +420,13 @@ export async function executePaid(input: {
       explorerUrl: explorerUrl(settle.transaction),
       description: `${input.api.name} · ${op.title}`,
     };
-    await withLedger((state) => {
-      recordSpend(state, receipt.amountAtomic);
-      addReceipt(state, receipt);
-    });
+    try {
+      await ledgerStore.recordSettlement(receipt);
+    } catch (error) {
+      // The money already moved on-chain: report success and keep the hash, but say loudly that
+      // the receipt was not stored, so the daily spend can be reconciled from the chain.
+      console.error(`Settled ${receipt.transaction || receipt.id} but could not record it:`, error);
+    }
     forgetBalance();
 
     return {
@@ -456,7 +461,7 @@ export async function executePaid(input: {
       paymentDetail: { status: "failed", reason: message, paymentRequired },
     };
   } finally {
-    await withLedger((state) => release(state, reservation));
+    await ledgerStore.release(reservation).catch((error) => console.error("Could not release reservation", reservation, error));
   }
 }
 
