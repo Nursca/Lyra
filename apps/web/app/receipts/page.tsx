@@ -13,7 +13,7 @@ export default async function ReceiptsPage() {
       <p className="kicker">Track</p>
       <h1>Receipts.</h1>
       <p className="lede">
-        Each settled call keeps the x402 amount, the testnet USDC contract, the payer, and the payee. The transaction field is empty: this facilitator records the debit locally and does not broadcast.
+        Each settled call keeps the x402 amount, the testnet USDC contract, the payer, the payee, and the Stellar transaction hash. Open a receipt to verify the transfer on Stellar Expert.
       </p>
       {receipts.length === 0 && <p className="note">No receipts yet. Run the agent to write the first one.</p>}
       <div>

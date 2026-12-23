@@ -64,7 +64,7 @@ export function interpret(instruction: string): Intent {
     const match = text.match(/\b(?:in|for|at)\s+([a-z][a-z\s\-']{1,40}?)(?:\?|$|,)/);
     return {
       kind: "weather",
-      place: titleCase((match?.[1] ?? "").trim()) || "Lagos",
+      place: titleCase(stripTimeWords(match?.[1] ?? "")) || "Lagos",
       category: "weather",
       operation: "current",
     };
@@ -126,4 +126,11 @@ export function operationOf(intent: Intent): OperationId | null {
 
 export function categoryOf(intent: Intent): Category | null {
   return intent.category;
+}
+
+/** "Lagos right now" -> "Lagos": drop trailing time phrases that are not part of the place. */
+function stripTimeWords(place: string): string {
+  return place
+    .replace(/\s+(right now|now|today|tonight|currently|at the moment|this (morning|afternoon|evening))\s*$/, "")
+    .trim();
 }

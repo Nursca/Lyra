@@ -5,6 +5,7 @@ import { useState } from "react";
 import { formatDay, formatRate, shortAccount } from "@/lib/money";
 import type { AgentResult, Candidate, Receipt } from "@/lib/types";
 import { ownerHeaders } from "@/lib/owner";
+import { settlementLabel } from "@/lib/settlement";
 import { OwnerKeyPrompt } from "./owner-key";
 
 const STEPS = [
@@ -270,7 +271,19 @@ function ReceiptLines({ receipt }: { receipt: Receipt }) {
       </div>
       <div>
         <dt>Settlement</dt>
-        <dd>{receipt.settlementMode}. Transaction field is empty because nothing was broadcast.</dd>
+        <dd>{settlementLabel(receipt.settlementMode)}</dd>
+      </div>
+      <div>
+        <dt>Transaction</dt>
+        <dd style={{ wordBreak: "break-all" }}>
+          {receipt.explorerUrl ? (
+            <a href={receipt.explorerUrl} target="_blank" rel="noreferrer">
+              {shortAccount(receipt.transaction)} on Stellar Expert
+            </a>
+          ) : (
+            "None (simulated)"
+          )}
+        </dd>
       </div>
     </div>
   );

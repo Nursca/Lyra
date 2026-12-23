@@ -18,21 +18,33 @@ Open `/agent` and run the default instruction:
 
 > Find the current exchange rate between USD and NGN and compare it with yesterday's rate.
 
-The agent selects Meridian FX, receives HTTP 402, signs a payment under the spending policy, and returns both rates with a receipt.
+The agent selects Meridian FX, receives HTTP 402, checks its spending policy, signs the payment, and returns both rates with a receipt.
 
 ## What settles
 
+LYRA uses the official x402 SDK (`@x402/core`, `@x402/stellar`) on both sides of the payment.
+
 | Piece | Behavior |
 | --- | --- |
-| Scheme | x402 v2, `exact` |
-| Network | `stellar:testnet` |
+| Scheme | x402 v2, `exact`, on `stellar:testnet` |
 | Asset | USDC, SEP-41 contract `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
-| Challenge | `402` with a base64 `PAYMENT-REQUIRED` header |
-| Signature | ed25519 over the authorization payload, from the demo smart account |
-| Facilitator | Local `/verify` and `/settle`. Verify does not debit. Settle debits only after the upstream call succeeds. |
-| Transaction | Empty string. Nothing is broadcast. |
+| Challenge | `402` with a `PAYMENT-REQUIRED` header built by `x402ResourceServer` |
+| Payer | Signs a Soroban authorization entry for the USDC `transfer` with `ExactStellarScheme` |
+| Facilitator | In-process `x402Facilitator` with its own fee account (`LYRA_FACILITATOR_SECRET`), or any external facilitator (`LYRA_FACILITATOR_URL`). Fees are sponsored. |
+| Order | Verify, run the upstream, then settle. A failed upstream call is never charged. |
+| Receipt | Stellar transaction hash and a Stellar Expert link |
 
-A production payer would replace the demo signature with a Soroban authorization entry and settle through a Stellar facilitator such as `https://channels.openzeppelin.com/x402/testnet`. The local facilitator is explicit about that in every receipt.
+Spending policy is enforced by the payer **before it signs**, using LYRA's catalogue price and category, not what the provider claims. The payer refuses any price above the catalogue listing, and its x402 client only pays in testnet USDC, at most 1 USDC per payment.
+
+Without facilitator settings, local development and tests run a **simulated** scheme. It uses the same x402 code path, signs ed25519 instead of a Soroban auth entry, broadcasts nothing, and labels every receipt `simulated`. Production refuses simulated mode.
+
+### Testnet setup
+
+```bash
+npm run testnet:setup -w @lyra/server   # creates and funds accounts, adds USDC trustlines, writes apps/server/.env
+# fund the printed payer address at https://faucet.circle.com/ (Stellar Testnet)
+npm run testnet:e2e -w @lyra/server     # one real paid call; prints the transaction and its Stellar Expert link
+```
 
 ## Configuration and security
 
@@ -45,13 +57,13 @@ Settings come from the environment. See `apps/server/.env.example`.
 | `LYRA_PAYTO_ADDRESS` | The account that receives payments |
 | `LYRA_ALLOWED_ORIGINS` | Optional CORS allowlist |
 
-In production (Vercel or `NODE_ENV=production`), all three are required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json`, which is gitignored. If `LYRA_OWNER_TOKEN` is unset locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
+In production (Vercel or `NODE_ENV=production`), the owner token, payer, payee and a facilitator (`LYRA_FACILITATOR_SECRET` or `LYRA_FACILITATOR_URL`) are all required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json`, which is gitignored. If `LYRA_OWNER_TOKEN` is unset locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
 
 Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `POST /mcp`, and `POST /v1/facilitator/settle`. The site asks for the owner key when the API answers 401 and keeps it in that tab's session storage.
 
 A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization.
 
-Known limits: the ledger is still a JSON file. On Vercel it lives in `/tmp`, so it is per-instance and resets on cold start. Durable storage comes next, alongside real testnet settlement.
+Known limits: the ledger is still a JSON file. On Vercel it lives in `/tmp`, so it is per-instance and resets on cold start. Durable storage is the next step.
 
 ## Authorization
 
@@ -65,7 +77,7 @@ Credentials, when a provider later requires one, are read from an environment va
 
 ## Spending policy
 
-The demo smart account starts with 25 USDC on an internal ledger.
+In testnet mode the balance is the agent account's real USDC balance on Stellar. Simulated mode starts at 25 USDC on a local ledger.
 
 - Daily budget: 5 USDC
 - Per-request cap: 0.05 USDC

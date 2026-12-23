@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Wallet } from "@/lib/types";
 import { ownerHeaders } from "@/lib/owner";
 import { OwnerKeyPrompt } from "./owner-key";
+import { settlementLabel } from "@/lib/settlement";
 
 const CATEGORIES = ["finance", "weather", "research", "data", "maps", "commerce", "developer"];
 
@@ -53,8 +54,13 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
 
   return (
     <div className="policy-grid">
+      {wallet.settlementMode === "testnet" && wallet.balanceKnown && !wallet.hasUsdc && (
+        <p className="note">
+          The agent account has no testnet USDC yet. Add a USDC trustline and fund it from Circle&apos;s testnet faucet before the agent can pay.
+        </p>
+      )}
       <p className="quiet">
-        {wallet.balanceUsdc} USDC available · {wallet.spentTodayUsdc} spent today · {wallet.remainingBudgetUsdc} left in the daily budget
+        {wallet.balanceKnown ? `${wallet.balanceUsdc} USDC available` : "Balance unavailable right now"} · {wallet.spentTodayUsdc} spent today · {wallet.remainingBudgetUsdc} left in the daily budget
       </p>
       <form
         className="policy-form"
@@ -105,7 +111,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
       )}
       <div className="facts">
         <div>
-          <dt>Smart account</dt>
+          <dt>Agent account</dt>
           <dd style={{ wordBreak: "break-all" }}>{wallet.accountId}</dd>
         </div>
         <div>
@@ -120,7 +126,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
         </div>
         <div>
           <dt>Settlement</dt>
-          <dd>{wallet.settlementMode}</dd>
+          <dd>{settlementLabel(wallet.settlementMode)}</dd>
         </div>
       </div>
     </div>
