@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -209,9 +209,13 @@ test("CORS answers only allowlisted browser origins", async () => {
 test("the payer secret is never written to the ledger or returned by the API", async () => {
   const { payerKeys } = await import("../src/keys");
   const secret = payerKeys().secret;
-  const ledger = readFileSync(path.join(process.env.LYRA_DATA_DIR ?? "", "ledger.json"), "utf8");
-  assert.ok(!ledger.includes(secret));
-  assert.ok(!ledger.includes("payerSecret"));
+  // The file store keeps a ledger file; the Postgres store has no column for secrets at all.
+  const file = path.join(process.env.LYRA_DATA_DIR ?? "", "ledger.json");
+  if (existsSync(file)) {
+    const ledger = readFileSync(file, "utf8");
+    assert.ok(!ledger.includes(secret));
+    assert.ok(!ledger.includes("payerSecret"));
+  }
   for (const route of ["/v1/wallet", "/v1/policy", "/v1/receipts"]) {
     const text = await (await fetch(`${base}${route}`)).text();
     assert.ok(!text.includes(secret), route);

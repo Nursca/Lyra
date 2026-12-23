@@ -1,6 +1,6 @@
 import { payerPublicKey } from "./keys.js";
 import { onChainUsdcBalance, settlementMode } from "./settlement.js";
-import { withLedger } from "./store.js";
+import { store } from "./store.js";
 
 /**
  * What the agent account can spend: on-chain testnet USDC, or the simulated ledger.
@@ -8,7 +8,7 @@ import { withLedger } from "./store.js";
  * reached; the facilitator still checks funds on-chain before anything settles.
  */
 export async function spendableBalance(): Promise<string | null | undefined> {
-  if (settlementMode() !== "testnet") return withLedger((state) => state.balanceAtomic);
+  if (settlementMode() !== "testnet") return (await (await store()).account()).simulatedBalanceAtomic;
   try {
     return await onChainUsdcBalance(payerPublicKey());
   } catch (error) {

@@ -9,7 +9,7 @@ import type {
   SettleResponse,
   VerifyResponse,
 } from "@x402/core/types";
-import { debit, rememberNonce, withLedger } from "./store.js";
+import { store } from "./store.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
 
 /**
@@ -84,35 +84,36 @@ export class SimulatedFacilitatorScheme implements SchemeNetworkFacilitator {
   }
 
   async verify(payload: PaymentPayload, requirements: PaymentRequirements): Promise<VerifyResponse> {
-    return withLedger((state) => inspect(payload, requirements, state));
+    const nonce = (payload.payload as Partial<SimulatedPayload>).authorization?.nonce ?? "";
+    const state = await (await store()).simulatedState(nonce);
+    return inspect(payload, requirements, state);
   }
 
   async settle(payload: PaymentPayload, requirements: PaymentRequirements): Promise<SettleResponse> {
-    return withLedger((state) => {
+    const auth = (payload.payload as Partial<SimulatedPayload>).authorization;
+    const payer = auth?.from;
+    const refusal = await (await store()).simulatedSettle(auth?.nonce ?? "", requirements.amount, (state) => {
       const checked = inspect(payload, requirements, state);
-      const payer = (payload.payload as Partial<SimulatedPayload>).authorization?.from;
-      if (!checked.isValid) {
-        return {
-          success: false,
-          errorReason: checked.invalidReason,
-          errorMessage: checked.invalidMessage,
-          payer,
-          transaction: "",
-          network: requirements.network,
-        };
-      }
-      const auth = (payload.payload as SimulatedPayload).authorization;
-      debit(state, requirements.amount);
-      rememberNonce(state, auth.nonce);
-      return { success: true, payer, transaction: "", network: requirements.network, amount: requirements.amount };
+      return checked.isValid ? null : checked;
     });
+    if (refusal) {
+      return {
+        success: false,
+        errorReason: refusal.invalidReason,
+        errorMessage: refusal.invalidMessage,
+        payer,
+        transaction: "",
+        network: requirements.network,
+      };
+    }
+    return { success: true, payer, transaction: "", network: requirements.network, amount: requirements.amount };
   }
 }
 
 function inspect(
   payload: PaymentPayload,
   requirements: PaymentRequirements,
-  state: { nonces: string[]; balanceAtomic: string },
+  state: { nonceUsed: boolean; balanceAtomic: string },
 ): VerifyResponse {
   const body = payload.payload as Partial<SimulatedPayload>;
   const auth = body.authorization;
@@ -135,7 +136,7 @@ function inspect(
   if (Number(auth.validBefore) < now || Number(auth.validAfter) > now) {
     return invalid("expired", "Authorization is outside its validity window.");
   }
-  if (state.nonces.includes(auth.nonce)) {
+  if (state.nonceUsed) {
     return invalid("replay", "This authorization was already settled.");
   }
   let valid = false;

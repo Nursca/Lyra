@@ -1,8 +1,8 @@
-import type { Category, LedgerState } from "./types.js";
-
-export type Denial = { invalidReason: string; invalidMessage: string };
+import type { Category } from "./types.js";
 import { addAtomic, cmpAtomic, formatUsdc, subAtomic } from "./stellar.js";
-import { reservedAtomic } from "./store.js";
+import type { AccountState, Denial } from "./store.js";
+
+export type { Denial };
 
 /**
  * The agent account's own spending policy, checked by the payer before it signs.
@@ -13,12 +13,12 @@ import { reservedAtomic } from "./store.js";
  * simulated ledger. Amounts already reserved by in-flight payments count against both.
  */
 export function policyDenial(
-  state: LedgerState,
+  state: AccountState,
   payment: { amountAtomic: string; category: Category },
   balanceAtomic: string | null | undefined,
 ): Denial | null {
   const amount = payment.amountAtomic;
-  const held = reservedAtomic(state);
+  const held = state.reservedAtomic;
   const category = payment.category;
   const policy = state.policy;
 

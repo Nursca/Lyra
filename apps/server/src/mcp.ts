@@ -1,6 +1,6 @@
 import { runAgent } from "./agent.js";
 import { getApi, searchApis } from "./catalogue.js";
-import { withLedger } from "./store.js";
+import { store } from "./store.js";
 import { payerPublicKey } from "./keys.js";
 import { settlementMode } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
@@ -107,7 +107,8 @@ async function callTool(name: string, args: Record<string, unknown>, origin: str
   }
   if (name === "get_spending_policy") {
     const balance = await spendableBalance();
-    return withLedger((state) => ({
+    const state = await (await store()).account();
+    return {
       accountId: payerPublicKey(),
       settlementMode: settlementMode(),
       balanceUsdc: balance === undefined ? "unknown" : formatUsdc(balance ?? "0"),
@@ -119,17 +120,15 @@ async function callTool(name: string, args: Record<string, unknown>, origin: str
         autonomousCategories: state.policy.autonomousCategories,
         paused: state.policy.paused,
       },
-    }));
+    };
   }
   if (name === "set_spending_policy") {
-    return withLedger((state) => {
-      applyPolicy(state.policy, args);
-      return { ok: true };
-    });
+    await (await store()).updatePolicy((policy) => applyPolicy(policy, args));
+    return { ok: true };
   }
   if (name === "list_receipts") {
     const limit = Number(args.limit ?? 10);
-    return withLedger((state) => state.receipts.slice(0, limit));
+    return (await store()).receipts(limit);
   }
   const api = name === "get_api" ? getApi(String(args.slug ?? "")) : undefined;
   if (api) return api;

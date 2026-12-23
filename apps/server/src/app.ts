@@ -8,13 +8,13 @@ import { applyPolicy, handleMcp } from "./mcp.js";
 import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
 import { registerResources } from "./resources.js";
-import { withLedger } from "./store.js";
+import { store, type AccountState } from "./store.js";
 import { requireOwner } from "./auth.js";
 import { allowedOrigins } from "./config.js";
 import { ConfigError, payerPublicKey, payToAddress } from "./keys.js";
 import { formatUsdc, STELLAR, subAtomic } from "./stellar.js";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
-import type { LedgerState, OperationId } from "./types.js";
+import type { OperationId } from "./types.js";
 import { localFacilitator, NETWORK, settlementMode, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
 
@@ -89,7 +89,7 @@ export function createApp() {
 
   app.put("/v1/policy", requireOwner, async (req, res) => {
     try {
-      await withLedger((state) => applyPolicy(state.policy, req.body ?? {}));
+      await (await store()).updatePolicy((policy) => applyPolicy(policy, req.body ?? {}));
       res.json(await walletView());
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : "Invalid policy." });
@@ -97,12 +97,12 @@ export function createApp() {
   });
 
   app.get("/v1/receipts", async (_req, res) => {
-    const receipts = await withLedger((state) => state.receipts);
+    const receipts = await (await store()).receipts(200);
     res.json({ receipts });
   });
 
   app.get("/v1/receipts/:id", async (req, res) => {
-    const receipt = await withLedger((state) => state.receipts.find((item) => item.id === req.params.id) ?? null);
+    const receipt = await (await store()).receipt(req.params.id);
     if (!receipt) {
       res.status(404).json({ error: "Receipt not found." });
       return;
@@ -245,11 +245,11 @@ function forwardAsyncErrors(app: Express) {
 
 async function walletView() {
   const balance = await spendableBalance();
-  const state = await withLedger((current) => structuredClone(current));
+  const state = await (await store()).account();
   return viewWallet(state, balance);
 }
 
-function viewWallet(state: LedgerState, balanceAtomic: string | null | undefined) {
+function viewWallet(state: AccountState, balanceAtomic: string | null | undefined) {
   const remaining = subAtomic(state.policy.dailyBudgetAtomic, state.spentTodayAtomic);
   const balance = balanceAtomic ?? "0";
   return {
