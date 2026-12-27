@@ -83,6 +83,16 @@ Indexing an API does not grant the right to proxy it.
 
 Credentials, when a provider later requires one, are read from an environment variable named on the provider record. The value is never returned to the client. Rate limits are enforced per provider before settlement.
 
+## Agent planning
+
+With a Claude credential (`ANTHROPIC_API_KEY`), the agent plans with Claude Opus 5.5 through the Messages API, inside LYRA's own server. Claude searches the catalogue (free), then buys the calls it needs through `call_paid_api`. It never authorizes spending itself:
+
+- every paid call goes through the same code path as before, which applies the spending policy, the daily budget and the payee check, and signs the payment;
+- at most 3 paid calls and 8 model turns run per instruction;
+- third-party API data reaches the model only as tool results, which the prompt marks as data, not instructions.
+
+Without a credential, or with `LYRA_PLANNER=rules`, the rule-based planner runs. If Claude is unavailable before anything is bought, the run falls back to the rule-based planner.
+
 ## Spending policy
 
 In testnet mode the balance is the agent account's real USDC balance on Stellar. Simulated mode starts at 25 USDC on a local ledger.

@@ -237,7 +237,14 @@ function ResultPanel({ result, running }: { result: AgentResult | null; running:
           {result.selected.name} · {result.selected.priceUsdc} USDC · {result.selected.access}
         </p>
       )}
-      {result.receipt && <ReceiptLines receipt={result.receipt} />}
+      {(result.receipts?.length ? result.receipts : result.receipt ? [result.receipt] : []).map((receipt) => (
+        <ReceiptLines key={receipt.id} receipt={receipt} />
+      ))}
+      {result.planner?.kind === "llm" && (
+        <p className="quiet">
+          Planned by {result.planner.model} · {result.planner.paidCalls} paid {result.planner.paidCalls === 1 ? "call" : "calls"}
+        </p>
+      )}
       {result.protocol && (
         <details className="protocol">
           <summary>Protocol</summary>

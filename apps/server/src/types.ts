@@ -140,6 +140,10 @@ export type AgentResult = {
   candidates: CandidateView[];
   data: Record<string, unknown> | null;
   receipt: Receipt | null;
+  /** Every receipt this run settled, in order. The LLM planner can make several paid calls. */
+  receipts?: Receipt[];
+  /** Which planner ran, and for the LLM planner the model and token usage. */
+  planner?: { kind: "rules" } | { kind: "llm"; model: string; inputTokens: number; outputTokens: number; paidCalls: number };
   protocol: {
     paymentRequired: PaymentRequired | null;
     paymentSignature: PaymentPayload | null;
