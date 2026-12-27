@@ -20,7 +20,17 @@ const STEP_TITLES = {
   result: "Result",
 } as const;
 
+/** Run the agent: the LLM planner when a Claude credential is configured, else the rule-based one. */
 export async function* runAgent(instruction: string, origin: string): AsyncGenerator<AgentEvent> {
+  const { llmPlannerEnabled, runLlmAgent } = await import("./planner.js");
+  if (llmPlannerEnabled()) {
+    yield* runLlmAgent(instruction, origin);
+    return;
+  }
+  yield* runRulesAgent(instruction, origin);
+}
+
+export async function* runRulesAgent(instruction: string, origin: string): AsyncGenerator<AgentEvent> {
   const trimmed = instruction.trim();
   const intent = interpret(trimmed);
   yield {
@@ -80,7 +90,7 @@ export async function* runAgent(instruction: string, origin: string): AsyncGener
 
   const operation = operationOf(intent) as OperationId;
   let candidates = [...pool.values()].map((api) =>
-    annotate(api, intent, operation, api.score, ledger.policy, ledger.balanceAtomic, ledger.spentTodayAtomic),
+    annotate(api, intent.kind === "fx" ? { base: intent.base, quote: intent.quote } : null, operation, api.score, ledger.policy, ledger.balanceAtomic, ledger.spentTodayAtomic),
   );
   const eligible = candidates.filter((candidate) => candidate.eligible);
   eligible.sort((a, b) => cmpAtomic(a.priceAtomic, b.priceAtomic) || b.score - a.score);
@@ -190,9 +200,9 @@ function paramsFor(intent: Intent): Record<string, string> {
   return {};
 }
 
-function annotate(
-  api: ApiRecord & { score: number },
-  intent: Intent,
+export function annotate(
+  api: ApiRecord,
+  pair: { base: string; quote: string } | null,
   operation: OperationId,
   score: number,
   policy: { paused: boolean; autonomousCategories: string[]; maxPerRequestAtomic: string; confirmationLineAtomic: string; dailyBudgetAtomic: string },
@@ -212,13 +222,13 @@ function annotate(
     reasons.push("Does not offer this operation.");
   }
 
-  if (eligible && intent.kind === "fx") {
+  if (eligible && pair) {
     const covers =
       api.currencies === "any" ||
-      (api.currencies.includes(intent.base) && api.currencies.includes(intent.quote));
+      (api.currencies.includes(pair.base) && api.currencies.includes(pair.quote));
     if (!covers) {
       eligible = false;
-      reasons.push(`Does not cover ${intent.base}/${intent.quote}.`);
+      reasons.push(`Does not cover ${pair.base}/${pair.quote}.`);
     }
   }
 
@@ -284,7 +294,7 @@ function toCandidate(api: ApiRecord, score: number, eligible: boolean, reasons: 
   };
 }
 
-type Paid = {
+export type Paid = {
   status: "completed" | "blocked" | "upstream_error";
   message: string;
   data: Record<string, unknown> | null;

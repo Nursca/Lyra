@@ -12,6 +12,7 @@
     "testnet:e2e": "tsx scripts/testnet-e2e.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@stellar/stellar-sdk": "^17.5.0",
     "@vercel/functions": "^4.0.7",
     "@x402/core": "~2.35.0",

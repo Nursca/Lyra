@@ -113,5 +113,7 @@ export type AgentResult = {
   candidates: Candidate[];
   data: Record<string, unknown> | null;
   receipt: Receipt | null;
+  receipts?: Receipt[];
+  planner?: { kind: "rules" } | { kind: "llm"; model: string; inputTokens: number; outputTokens: number; paidCalls: number };
   protocol: Record<string, unknown> | null;
 };
