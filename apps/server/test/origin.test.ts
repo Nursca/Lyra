@@ -77,3 +77,13 @@ test("a protected or misrouted self-call explains what to fix", async () => {
   assert.match(selfCallProblem(404, url), /404/);
   assert.ok(!selfCallProblem(302, url).includes("place=Lagos"));
 });
+
+test("resource URLs keep the /api path of the origin", async () => {
+  const { resourceUrl } = await import("../src/agent.js");
+  assert.equal(
+    resourceUrl("https://lyra-sage.vercel.app/api", "/v1/resources/weather/current").toString(),
+    "https://lyra-sage.vercel.app/api/v1/resources/weather/current",
+  );
+  assert.equal(resourceUrl("https://lyra-sage.vercel.app/api/", "v1/resources/fees").pathname, "/api/v1/resources/fees");
+  assert.equal(resourceUrl("http://127.0.0.1:4020", "/v1/resources/fees").toString(), "http://127.0.0.1:4020/v1/resources/fees");
+});
