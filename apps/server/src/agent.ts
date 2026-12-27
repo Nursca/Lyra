@@ -304,7 +304,7 @@ export async function executePaid(input: {
     return refused("That operation is not executable.", null, { status: "skipped" });
   }
   const client = payerClient();
-  const url = new URL(op.path, input.origin);
+  const url = resourceUrl(input.origin, op.path);
   for (const [key, value] of Object.entries(input.params)) url.searchParams.set(key, value);
 
   // Don't follow redirects: a redirect here is almost always Deployment Protection sending
@@ -488,4 +488,12 @@ export function selfCallProblem(status: number, url: URL): string {
     return `The agent's own API answered 404 at ${where}. Check LYRA_ORIGIN and the /api routing.`;
   }
   return `The resource at ${where} answered HTTP ${status} instead of 402 Payment Required.`;
+}
+
+/**
+ * Join LYRA's origin and a resource path. `new URL("/v1/x", "https://host/api")` would
+ * drop the base's /api, because a path starting with "/" replaces the whole base path.
+ */
+export function resourceUrl(origin: string, path: string): URL {
+  return new URL(`${origin.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`);
 }
