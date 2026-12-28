@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import type { Wallet } from "@/lib/types";
-import { ownerHeaders } from "@/lib/owner";
-import { OwnerKeyPrompt } from "./owner-key";
+import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
 import { settlementLabel } from "@/lib/settlement";
 
 const CATEGORIES = ["finance", "weather", "research", "data", "maps", "commerce", "developer"];
@@ -17,7 +16,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
   const [paused, setPaused] = useState(initial.policy.paused);
   const [message, setMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [needsKey, setNeedsKey] = useState(false);
+  const [auth, setAuth] = useState<AuthProblem>(null);
 
   function toggle(category: string) {
     setCategories((current) => (current.includes(category) ? current.filter((item) => item !== category) : [...current, category]));
@@ -28,7 +27,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
     setMessage(null);
     const response = await fetch("/api/v1/policy", {
       method: "PUT",
-      headers: { "content-type": "application/json", ...ownerHeaders() },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         dailyBudgetUsdc: daily,
         maxPerRequestUsdc: cap,
@@ -39,11 +38,8 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
     });
     const body = await response.json();
     setSaving(false);
-    if (response.status === 401) {
-      setNeedsKey(true);
-      return;
-    }
-    setNeedsKey(false);
+    setAuth(authProblem(response.status));
+    if (authProblem(response.status)) return;
     if (!response.ok) {
       setMessage(body.error ?? "Could not save.");
       return;
@@ -101,14 +97,13 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
         </button>
         {message && <p className="note">{message}</p>}
       </form>
-      {needsKey && (
-        <OwnerKeyPrompt
-          onSaved={() => {
-            setNeedsKey(false);
+      <SignInPrompt
+          problem={auth}
+          onSignedIn={() => {
+            setAuth(null);
             void save();
           }}
         />
-      )}
       <div className="facts">
         <div>
           <dt>Agent account</dt>

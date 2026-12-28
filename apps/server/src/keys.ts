@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { isProduction } from "./config.js";
+import { ConfigError, isProduction } from "./config.js";
 import { dataDir } from "./store.js";
 
 /**
@@ -13,8 +13,7 @@ import { dataDir } from "./store.js";
  * Production requires both. Local development generates a pair once and keeps
  * it in `<data dir>/dev-keys.json`, which is gitignored and never served.
  */
-/** A required setting is missing or malformed. Safe to show its message to clients. */
-export class ConfigError extends Error {}
+export { ConfigError };
 
 export type PayerKeys = { secret: string; publicKey: string };
 

@@ -52,14 +52,26 @@ Settings come from the environment. See `apps/server/.env.example`.
 
 | Variable | Purpose |
 | --- | --- |
-| `LYRA_OWNER_TOKEN` | Bearer token required to spend or change the policy |
+| `LYRA_OWNER_ADDRESS` | The Stellar account whose wallet may spend and change the policy |
+| `LYRA_SESSION_SECRET` | Signs wallet sessions and sign-in challenges (32+ characters) |
+| `LYRA_OWNER_TOKEN` | Optional machine key for scripts and MCP clients |
 | `LYRA_PAYER_SECRET` | The agent account's Stellar secret seed. Never stored in the ledger. |
 | `LYRA_PAYTO_ADDRESS` | The account that receives payments |
 | `LYRA_ALLOWED_ORIGINS` | Optional CORS allowlist |
 
-In production (Vercel or `NODE_ENV=production`), the owner token, payer, payee and a facilitator (`LYRA_FACILITATOR_SECRET` or `LYRA_FACILITATOR_URL`) are all required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json`, which is gitignored. If `LYRA_OWNER_TOKEN` is unset locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
+In production (Vercel or `NODE_ENV=production`), the session secret, an owner (`LYRA_OWNER_ADDRESS` or `LYRA_OWNER_TOKEN`), payer, payee and a facilitator (`LYRA_FACILITATOR_SECRET` or `LYRA_FACILITATOR_URL`) are all required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json` and a session secret in `apps/server/data/dev-session-secret`, both gitignored. If no owner is set locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
 
-Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `POST /mcp`, and `POST /v1/facilitator/settle`. The site asks for the owner key when the API answers 401 and keeps it in that tab's session storage.
+Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `POST /mcp`, and `POST /v1/facilitator/settle`.
+
+### Wallet sign-in
+
+People sign in with a Stellar wallet (Freighter in the browser) using [SEP-10](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0010.md):
+
+1. `GET /v1/auth/challenge?account=G...` returns a challenge transaction signed by LYRA, valid for 5 minutes.
+2. The wallet signs it on testnet. It is never submitted and moves no funds.
+3. `POST /v1/auth/session` with `{ "transaction": "<signed XDR>" }` checks both signatures, the time bounds and the domain, and sets an HttpOnly, SameSite=Lax session cookie for 12 hours. Each signed challenge opens one session only.
+
+`GET /v1/auth/session` says who is signed in, and `DELETE /v1/auth/session` signs out. Any wallet can sign in. Only `LYRA_OWNER_ADDRESS` may use the owner-only routes; another wallet gets 403. Cookie-authenticated writes must be JSON, so a cross-site form cannot use the session. Scripts and MCP clients send `Authorization: Bearer <LYRA_OWNER_TOKEN>` instead.
 
 A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization.
 
@@ -102,7 +114,7 @@ In testnet mode the balance is the agent account's real USDC balance on Stellar.
 - Autonomous line: 0.02 USDC
 - Categories: finance, weather, research, data, developer
 
-The agent picks the cheapest authorized API that can do the task and still fits the policy. A price above the line is refused and nothing is debited. Change the limits at `/policy` (owner key required).
+The agent picks the cheapest authorized API that can do the task and still fits the policy. A price above the line is refused and nothing is debited. Change the limits at `/policy` (owner wallet required).
 
 ## MCP
 
