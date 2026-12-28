@@ -11,7 +11,7 @@ const links = [
   { href: "/discover?category=finance", label: "Finance", key: "finance" },
   { href: "/discover?category=weather", label: "Weather", key: "weather" },
   { href: "/discover?category=research", label: "Research", key: "research" },
-  { href: "/providers", label: "Adapters", key: "adapters" },
+  { href: "/providers", label: "Providers", key: "adapters" },
 ];
 
 export function Header() {

@@ -19,7 +19,7 @@ export function ProductCard({ api, index = 0 }: { api: ApiSummary; index?: numbe
         <h3>{api.name}</h3>
         <p className="meta">
           {api.category} · {api.priceUsdc} USDC
-          {api.access === "indexed" ? " · indexed" : ""}
+          {api.access === "external" ? " · independent" : ""}
         </p>
       </Link>
     </article>

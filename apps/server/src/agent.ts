@@ -1,8 +1,8 @@
-import { executableInCategory, getApi, searchApis } from "./catalogue.js";
+import { executableInCategory, getApi, loadCatalogue, searchApis } from "./catalogue.js";
 import { categoryOf, interpret, operationOf, searchQuery, type Intent } from "./intent.js";
 import { policyDenial } from "./policy.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
-import { USDC_ISSUER } from "./settlement.js";
+import { NETWORK, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
 import { randomBytes } from "node:crypto";
 import type { PaymentPayload, PaymentRequired, SettleResponse } from "@x402/core/types";
 import type { AgentEvent, AgentResult, ApiRecord, CandidateView, OperationId, Receipt } from "./types.js";
@@ -10,6 +10,8 @@ import { store } from "./store.js";
 import { explorerUrl, forgetBalance, payerClient, settlementMode } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
 import { payToAddress } from "./keys.js";
+import { callUrl } from "./listings.js";
+import { endpointGet, EndpointError } from "./net.js";
 
 const STEP_TITLES = {
   instruction: "Instruction",
@@ -22,6 +24,7 @@ const STEP_TITLES = {
 
 /** Run the agent: the LLM planner when a Claude credential is configured, else the rule-based one. */
 export async function* runAgent(instruction: string, origin: string): AsyncGenerator<AgentEvent> {
+  await loadCatalogue();
   const { llmPlannerEnabled, runLlmAgent } = await import("./planner.js");
   if (llmPlannerEnabled()) {
     yield* runLlmAgent(instruction, origin);
@@ -41,11 +44,11 @@ export async function* runRulesAgent(instruction: string, origin: string): Async
   };
 
   if (intent.kind === "unknown") {
-    const found = searchApis(trimmed, 6).map((api) => toCandidate(api, api.score, false, ["Shown from search. The instruction did not match an executable operation."]));
+    const found = searchApis(trimmed, 6).map((api) => toCandidate(api, api.score, false, ["Shown from search. The instruction did not match an operation this planner can fill."]));
     const result: AgentResult = {
       status: "no_match",
       instruction: trimmed,
-      answer: "No executable operation matched that instruction. The index below is discovery only.",
+      answer: "No operation matched that instruction. The rule-based planner only fills LYRA's own operations; listed provider APIs need the LLM planner.",
       selected: null,
       candidates: found,
       data: null,
@@ -101,7 +104,6 @@ export async function* runRulesAgent(instruction: string, origin: string): Async
       (a, b) =>
         Number(b.selected) - Number(a.selected) ||
         Number(b.eligible) - Number(a.eligible) ||
-        Number(a.access === "indexed") - Number(b.access === "indexed") ||
         b.score - a.score,
     );
 
@@ -113,12 +115,12 @@ export async function* runRulesAgent(instruction: string, origin: string): Async
   };
 
   if (!winner) {
-    const lead = candidates.find((candidate) => candidate.access !== "indexed") ?? candidates[0];
+    const lead = candidates[0];
     const answer = lead
       ? `No API could be called. ${lead.name}: ${lead.reasons[0]}`
       : "Nothing in the catalogue matched.";
     const result: AgentResult = {
-      status: candidates.some((candidate) => candidate.access !== "indexed") ? "blocked" : "no_match",
+      status: candidates.length ? "blocked" : "no_match",
       instruction: trimmed,
       answer,
       selected: null,
@@ -214,10 +216,7 @@ export function annotate(
   const op = api.operations.find((item) => item.id === operation);
   const priceAtomic = op?.priceAtomic ?? api.priceAtomic;
 
-  if (api.access === "indexed") {
-    eligible = false;
-    reasons.push("No provider authorization. Execution is disabled.");
-  } else if (!op) {
+  if (!op) {
     eligible = false;
     reasons.push("Does not offer this operation.");
   }
@@ -259,7 +258,7 @@ export function annotate(
   }
   if (eligible) {
     reasons.push(
-      `${api.access === "native" ? "Native x402" : "Authorized adapter"} at ${formatUsdc(priceAtomic)} USDC.`,
+      `${api.access === "native" ? "Native x402" : api.access === "external" ? "Provider's own x402 endpoint" : "Authorized adapter"} at ${formatUsdc(priceAtomic)} USDC.`,
     );
   }
 
@@ -303,6 +302,8 @@ export type Paid = {
   paymentDetail: Record<string, unknown>;
 };
 
+type Hop = { status: number; header: (name: string) => string | null; json: unknown; text?: string };
+
 export async function executePaid(input: {
   origin: string;
   api: ApiRecord;
@@ -313,32 +314,62 @@ export async function executePaid(input: {
   if (!op) {
     return refused("That operation is not executable.", null, { status: "skipped" });
   }
+  const endpoint = input.api.access === "external" ? input.api.endpoint : undefined;
+  if (input.api.access === "external" && !endpoint) {
+    return refused("This listing has no endpoint on file.", null, { status: "skipped" });
+  }
   const client = payerClient();
-  const url = resourceUrl(input.origin, op.path);
-  for (const [key, value] of Object.entries(input.params)) url.searchParams.set(key, value);
 
-  // Don't follow redirects: a redirect here is almost always Deployment Protection sending
-  // the request to a login page, and the payment must go to the resource itself.
-  const first = await fetch(url, { redirect: "manual" });
-  const firstBody = await first.json().catch(() => null);
+  // LYRA's own routes are reached at its origin; a provider listing at the URL it registered,
+  // through the guarded client that refuses private addresses. Neither follows redirects:
+  // the payment must go to the resource itself, never to wherever a redirect points.
+  let url: URL;
+  if (endpoint) {
+    url = callUrl(endpoint.url, endpoint.params, input.params);
+  } else {
+    url = resourceUrl(input.origin, op.path);
+    for (const [key, value] of Object.entries(input.params)) url.searchParams.set(key, value);
+  }
+  const get = async (headers: Record<string, string> = {}): Promise<Hop> => {
+    if (endpoint) return endpointGet(url, headers);
+    const response = await fetch(url, { redirect: "manual", headers });
+    return { status: response.status, header: (name) => response.headers.get(name), json: await response.json().catch(() => null) };
+  };
+  // The payee the agent will accept: the account verified when the provider listed the endpoint,
+  // or LYRA's own payee for its own routes. Anything else is refused before signing.
+  const expectedPayTo = endpoint ? endpoint.payTo : payToAddress();
+
+  let first: Hop;
+  try {
+    first = await get();
+  } catch (error) {
+    const message = error instanceof EndpointError ? error.message : "The endpoint could not be reached.";
+    return refused(`${input.api.name}: ${message}`, null, { status: "unreachable", url: url.toString() });
+  }
   if (first.status !== 402) {
-    return refused(selfCallProblem(first.status, url), null, { status: "unexpected", http: first.status, url: url.toString() });
+    const message = endpoint
+      ? `${input.api.name} answered HTTP ${first.status} instead of 402 Payment Required. Nothing was paid.`
+      : selfCallProblem(first.status, url);
+    return refused(message, null, { status: "unexpected", http: first.status, url: url.toString() });
   }
   let paymentRequired: PaymentRequired;
   try {
-    paymentRequired = client.getPaymentRequiredResponse((name) => first.headers.get(name), firstBody);
+    paymentRequired = client.getPaymentRequiredResponse(first.header, first.json);
   } catch {
     return refused("The 402 response did not carry valid x402 payment requirements.", null, { status: "unexpected", http: 402 });
   }
-  const requirements = paymentRequired.accepts.find((item) => item.network === "stellar:testnet" && item.scheme === "exact");
+  const requirements = paymentRequired.accepts.find(
+    (item) => item.network === NETWORK && item.scheme === "exact" && item.asset === USDC_CONTRACT,
+  );
   if (!requirements) {
     return refused("The provider does not accept Stellar testnet USDC.", paymentRequired, { status: "unsupported" });
   }
   const summary = { amountUsdc: formatUsdc(requirements.amount), paymentRequired };
 
-  // The agent only pays LYRA's own resources: any other payee means the origin is wrong.
-  if (requirements.payTo !== payToAddress()) {
-    const reason = "The resource asked to be paid to an unknown account. Nothing was signed.";
+  if (requirements.payTo !== expectedPayTo) {
+    const reason = endpoint
+      ? `${input.api.name} asked to be paid to ${requirements.payTo}, not the account verified at listing. Nothing was signed.`
+      : "The resource asked to be paid to an unknown account. Nothing was signed.";
     return refused(reason, paymentRequired, { status: "refused", reason, payTo: requirements.payTo, ...summary });
   }
 
@@ -369,35 +400,47 @@ export async function executePaid(input: {
   let paymentSignature: PaymentPayload | null = null;
   try {
     paymentSignature = await client.createPaymentPayload(paymentRequired);
-    const second = await fetch(url, { headers: client.encodePaymentSignatureHeader(paymentSignature) });
-    const body = (await second.json().catch(() => ({}))) as {
+    const second = await get(client.encodePaymentSignatureHeader(paymentSignature));
+    const body = (second.json && typeof second.json === "object" ? second.json : {}) as {
       data?: Record<string, unknown>;
       settlement?: SettleResponse;
-      error?: string;
-      message?: string;
+      error?: unknown;
+      message?: unknown;
       verify?: { isValid: boolean; invalidReason?: string; invalidMessage?: string };
     };
+    const ok = second.status >= 200 && second.status < 300;
 
-    if (second.status === 502) {
+    if (second.status === 502 || (endpoint && second.status >= 500)) {
       return {
         status: "upstream_error",
-        message: body.message ?? "The upstream API failed. Nothing was settled.",
+        message: endpoint
+          ? `${input.api.name} failed after accepting the payment (HTTP ${second.status}). It sent no settlement proof, so no receipt was recorded.`
+          : (typeof body.message === "string" ? body.message : "The upstream API failed. Nothing was settled."),
         data: null,
         receipt: null,
         protocol: { paymentRequired, paymentSignature, verify: { isValid: true }, settle: null },
-        paymentDetail: { status: "verified_not_settled", http: 502, ...summary },
+        paymentDetail: { status: "verified_not_settled", http: second.status, ...summary },
       };
     }
 
     let settle: SettleResponse | null = null;
     try {
-      settle = second.ok ? client.getPaymentSettleResponse((name) => second.headers.get(name)) : null;
+      settle = ok ? client.getPaymentSettleResponse(second.header) : null;
     } catch {
       settle = null;
     }
-    if (!second.ok || !settle?.success) {
+    if (!ok || !settle?.success || (settle.network && settle.network !== NETWORK)) {
+      const said = (value: unknown) => (typeof value === "string" && value ? value.slice(0, 300) : undefined);
       const reason =
-        body.verify?.invalidMessage ?? body.settlement?.errorMessage ?? body.settlement?.errorReason ?? body.message ?? body.error ?? "Payment was not accepted.";
+        (ok && !settle
+          ? `${input.api.name} answered without a PAYMENT-RESPONSE settlement proof, so LYRA recorded no receipt.`
+          : undefined) ??
+        body.verify?.invalidMessage ??
+        body.settlement?.errorMessage ??
+        body.settlement?.errorReason ??
+        said(body.message) ??
+        said(body.error) ??
+        `Payment was not accepted (HTTP ${second.status}).`;
       return {
         status: "blocked",
         message: reason,
@@ -408,6 +451,7 @@ export async function executePaid(input: {
       };
     }
 
+    const data = endpoint ? externalData(input.api.name, second) : (body.data ?? null);
     const mode = settlementMode();
     const receipt: Receipt = {
       id: `rec_${randomBytes(8).toString("hex")}`,
@@ -422,12 +466,12 @@ export async function executePaid(input: {
       amountUsdc: formatUsdc(settle.amount ?? requirements.amount),
       payer: settle.payer ?? "",
       payTo: requirements.payTo,
-      resourceUrl: paymentRequired.resource.url,
+      resourceUrl: endpoint ? url.toString() : paymentRequired.resource.url,
       serviceName: input.api.name,
       apiSlug: input.api.slug,
       operation: input.operation,
       category: input.api.category,
-      settlementMode: mode,
+      settlementMode: endpoint ? "testnet" : mode,
       transaction: settle.transaction,
       explorerUrl: explorerUrl(settle.transaction),
       description: `${input.api.name} · ${op.title}`,
@@ -444,13 +488,13 @@ export async function executePaid(input: {
     return {
       status: "completed",
       message: "Settled.",
-      data: body.data ?? null,
+      data,
       receipt,
       protocol: { paymentRequired, paymentSignature, verify: { isValid: true, payer: settle.payer }, settle },
       paymentDetail: {
         status: "settled",
         challenge: 402,
-        settledHttp: 200,
+        settledHttp: second.status,
         amountUsdc: receipt.amountUsdc,
         network: requirements.network,
         asset: requirements.asset,
@@ -458,7 +502,7 @@ export async function executePaid(input: {
         receiptId: receipt.id,
         transaction: receipt.transaction,
         explorerUrl: receipt.explorerUrl,
-        settlementMode: mode,
+        settlementMode: receipt.settlementMode,
         paymentRequired,
       },
     };
@@ -475,6 +519,19 @@ export async function executePaid(input: {
   } finally {
     await ledgerStore.release(reservation).catch((error) => console.error("Could not release reservation", reservation, error));
   }
+}
+
+/**
+ * A provider's response, as data. It is kept under `response` so a provider cannot set
+ * LYRA's own fields (such as `source`); a short `text` is lifted out when it sends one.
+ */
+function externalData(name: string, response: Hop): Record<string, unknown> {
+  const json = response.json;
+  const data: Record<string, unknown> = { source: name, response: json ?? (response.text ?? "").slice(0, 4000) };
+  if (json && typeof json === "object" && typeof (json as { text?: unknown }).text === "string") {
+    data.text = (json as { text: string }).text.slice(0, 1000);
+  }
+  return data;
 }
 
 function refused(message: string, paymentRequired: PaymentRequired | null, paymentDetail: Record<string, unknown>): Paid {

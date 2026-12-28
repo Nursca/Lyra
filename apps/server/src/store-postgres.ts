@@ -1,6 +1,6 @@
 import pg from "pg";
 import { attachDatabasePool } from "@vercel/functions";
-import type { Policy, Receipt } from "./types.js";
+import type { Listing, Policy, Receipt } from "./types.js";
 import { payerPublicKey } from "./keys.js";
 import { todayUtc } from "./stellar.js";
 import { DEFAULT_SIMULATED_BALANCE, defaultPolicy, type AccountState, type Denial, type SimulatedCheck, type Store } from "./store.js";
@@ -91,6 +91,13 @@ export class PostgresStore implements Store {
             key text PRIMARY KEY,
             expires_at timestamptz NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS ${this.t("listings")} (
+            slug text PRIMARY KEY,
+            owner_account text NOT NULL,
+            data jsonb NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          CREATE INDEX IF NOT EXISTS lyra_listings_owner ON ${this.t("listings")} (owner_account);
           COMMIT;
         `);
       })();
@@ -208,6 +215,35 @@ export class PostgresStore implements Store {
         [receipt.id, this.accountId, receipt.createdAt, receipt.amountAtomic, receipt.transaction, JSON.stringify(receipt)],
       );
     });
+  }
+
+  async listings(): Promise<Listing[]> {
+    await this.init();
+    const { rows } = await this.pool.query(`SELECT data FROM ${this.t("listings")} ORDER BY created_at DESC LIMIT 1000`);
+    return rows.map((row) => row.data as Listing);
+  }
+
+  async insertListing(listing: Listing): Promise<boolean> {
+    await this.init();
+    const { rowCount } = await this.pool.query(
+      `INSERT INTO ${this.t("listings")} (slug, owner_account, data) VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING`,
+      [listing.slug, listing.ownerAccount, JSON.stringify(listing)],
+    );
+    return rowCount === 1;
+  }
+
+  async updateListing(listing: Listing) {
+    await this.init();
+    await this.pool.query(`UPDATE ${this.t("listings")} SET data = $2, owner_account = $3 WHERE slug = $1`, [
+      listing.slug,
+      JSON.stringify(listing),
+      listing.ownerAccount,
+    ]);
+  }
+
+  async deleteListing(slug: string) {
+    await this.init();
+    await this.pool.query(`DELETE FROM ${this.t("listings")} WHERE slug = $1`, [slug]);
   }
 
   async receipts(limit: number): Promise<Receipt[]> {

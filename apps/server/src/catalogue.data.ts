@@ -84,22 +84,23 @@ export const providers: ProviderRecord[] = [
     scope: ["fee-stats"],
   },
   {
-    id: "index",
-    name: "Catalogue index",
-    legalName: "Unassigned providers",
-    status: "indexed",
-    model: "indexed",
+    id: "paid-price-api",
+    name: "Paid XLM Price API",
+    legalName: "Paid XLM Price API (community demo, github.com/Bran18/paid-price-api)",
+    status: "curated",
+    model: "external",
     credentialRef: null,
-    credentialIsolation: "No credentials are held for indexed listings.",
+    credentialIsolation: "LYRA holds no credential. The third party runs its own x402 endpoint and settles through OpenZeppelin's facilitator.",
     resaleRights:
-      "Indexing metadata does not grant a right to proxy or resell the underlying API. Execution stays off until a provider authorization is on file.",
-    rateLimitPerMinute: 0,
-    termsUrl: null,
-    authorizedAt: null,
-    scope: ["discovery"],
+      "Sold by the third party, paid straight to its Stellar account. LYRA listed it after checking its live 402 terms; it is not LYRA's service and LYRA takes no cut.",
+    rateLimitPerMinute: 20,
+    termsUrl: "https://github.com/Bran18/paid-price-api",
+    authorizedAt: "2026-12-28",
+    scope: ["xlm-price-reflector"],
   },
 ];
 
+/** LYRA's first-party listings. Providers add their own x402 endpoints through onboarding (see listings.ts). */
 const live: ApiRecord[] = [
   {
     slug: "meridian-fx",
@@ -220,78 +221,40 @@ const live: ApiRecord[] = [
   },
 ];
 
-type IndexedSeed = [string, string, ApiRecord["category"], string, string, string];
-
-const indexedSeeds: IndexedSeed[] = [
-  ["northline-fx", "Northline Cross", "finance", "Intraday FX indications, including USD/NGN. Authorization is not on file.", "fx,exchange-rate,usd,ngn,naira,historical,currency", "90000"],
-  ["fx-window", "FX Window", "finance", "Bank-window exchange rates for African and G10 pairs. Index only.", "fx,exchange-rate,ngn,usd,africa,currency", "120000"],
-  ["harbor-ledger", "Harbor Ledger", "finance", "Closing prices for listed equities. Discovery only until the venue authorizes an adapter.", "equities,prices,stocks,close", "25000"],
-  ["sable-yields", "Sable Yields", "finance", "Government bond yields by tenor. Not executable.", "bonds,yields,rates,fixed-income", "40000"],
-  ["quarry-filings", "Quarry Filings", "finance", "A search index of company filing metadata. Documents are not retrieved.", "filings,companies,fundamentals", "15000"],
-  ["cinder-cpi", "Cinder CPI", "finance", "Consumer price indexes by country. Index metadata only.", "inflation,cpi,macro,historical", "12000"],
-  ["kestrel-spot", "Kestrel Spot", "finance", "Crypto reference prices. No execution rights.", "crypto,spot,bitcoin,prices", "8000"],
-  ["brass-commodities", "Brass Commodities", "finance", "Metals and energy reference levels.", "commodities,metals,energy,prices", "30000"],
-  ["lumen-macro", "Lumen Macro", "finance", "GDP and labor series metadata.", "gdp,labor,macro,historical", "18000"],
-  ["orchard-funds", "Orchard Funds", "finance", "Fund NAV observations. Not authorized for retrieval.", "funds,nav,asset-management", "22000"],
-  ["pylon-options", "Pylon Options", "finance", "Listed options chain metadata.", "options,derivatives,chains", "35000"],
-  ["wire-calendar", "Wire Calendar", "finance", "Settlement calendars for payment systems.", "calendar,settlement,payments,holidays", "7000"],
-  ["rate-card", "Rate Card", "finance", "Published bank fee schedules.", "fees,banking,schedules", "9000"],
-  ["ledger-spread", "Ledger Spread", "finance", "Credit spread snapshots. Index only.", "credit,spreads,bonds", "28000"],
-  ["nimbus-cast", "Nimbus Cast", "weather", "Seven-day city forecasts. Awaiting provider authorization.", "weather,forecast,city,daily", "11000"],
-  ["fieldnote-marine", "Fieldnote Marine", "weather", "Tides and sea state for coastal stations.", "tides,marine,sea,weather", "14000"],
-  ["kiln-air", "Kiln Air", "weather", "Air-quality station index.", "air-quality,aqi,pollution", "10000"],
-  ["marlow-agro", "Marlow Agro", "weather", "Growing degree days for crop regions.", "agriculture,gdd,climate,weather", "13000"],
-  ["vesper-alerts", "Vesper Alerts", "weather", "Severe weather alert metadata.", "alerts,storms,weather", "16000"],
-  ["copper-radar", "Copper Radar", "weather", "Precipitation radar catalogue.", "radar,rain,precipitation,weather", "20000"],
-  ["climate-normal", "Climate Normal", "weather", "Thirty-year climate normals.", "climate,normals,historical,weather", "9000"],
-  ["weather-stacklet", "Weather Stacklet", "weather", "Another current-conditions index. Not authorized, so the agent will not call it.", "weather,current,temperature,city", "6000"],
-  ["folio-abstracts", "Folio Abstracts", "research", "Paper search metadata across open abstracts.", "papers,search,abstracts,research", "8000"],
-  ["citation-loom", "Citation Loom", "research", "Citation graph index. Full text is not fetched.", "citations,papers,graph,research", "12000"],
-  ["patent-kiln", "Patent Kiln", "research", "Patent family metadata.", "patents,ip,research", "15000"],
-  ["archive-marginalia", "Archive Marginalia", "research", "Public-domain text catalogue.", "books,archive,text,research", "5000"],
-  ["seminar-notes", "Seminar Notes", "research", "Conference proceedings index.", "conferences,proceedings,research", "7000"],
-  ["lexicon-field", "Lexicon Field", "research", "Technical dictionary metadata.", "dictionary,terms,research", "4000"],
-  ["civic-register", "Civic Register", "data", "Company registry metadata by country.", "companies,registry,kyb,data", "18000"],
-  ["parcel-index", "Parcel Index", "data", "Address normalization catalogue.", "address,geocode,data", "6000"],
-  ["timetable-west", "Timetable West", "data", "Transit schedule metadata.", "transit,schedules,data", "8000"],
-  ["manifest-port", "Manifest Port", "data", "Trade manifest index.", "trade,shipping,manifests,data", "14000"],
-  ["census-lantern", "Census Lantern", "data", "Demographic table catalogue.", "census,demographics,data", "7000"],
-  ["spectrum-alloc", "Spectrum Alloc", "data", "Radio spectrum allocation tables.", "spectrum,telecom,data", "9000"],
-  ["barcode-plain", "Barcode Plain", "data", "Product barcode metadata.", "barcode,products,sku,data", "5000"],
-  ["holiday-index", "Holiday Index", "data", "A second holiday catalogue. Indexed only, so it loses to the authorized calendar.", "holidays,calendar,country,public-holidays", "4000"],
-  ["grid-meridian", "Grid Meridian", "maps", "Geocoding index. Execution off.", "geocoding,maps,places", "8000"],
-  ["contour-road", "Contour Road", "maps", "Routing matrix metadata.", "routing,maps,distance", "20000"],
-  ["isochrone-pale", "Isochrone Pale", "maps", "Travel-time polygon catalogue.", "isochrone,maps,travel", "18000"],
-  ["place-names", "Place Names", "maps", "Gazetteer of place names.", "gazetteer,places,maps", "4000"],
-  ["shelf-price", "Shelf Price", "commerce", "Retail price observations. Not authorized.", "retail,prices,commerce", "10000"],
-  ["freight-window", "Freight Window", "commerce", "Shipping rate-card index.", "shipping,freight,commerce", "15000"],
-  ["sku-match", "Sku Match", "commerce", "Catalogue matching metadata.", "sku,catalogue,commerce", "12000"],
-  ["duty-table", "Duty Table", "commerce", "Import duty reference tables.", "duty,customs,commerce,trade", "11000"],
-  ["status-wick", "Status Wick", "developer", "Vendor status-page index.", "status,uptime,developer", "3000"],
-  ["dns-quiet", "DNS Quiet", "developer", "DNS history metadata.", "dns,domains,developer", "8000"],
-  ["header-lint", "Header Lint", "developer", "Security header scan catalogue.", "security,headers,developer", "6000"],
-  ["schema-bay", "Schema Bay", "developer", "OpenAPI directory.", "openapi,schema,developer,discovery", "5000"],
+/**
+ * Third-party x402 endpoints LYRA lists itself. Their payee is the third party, so they
+ * cannot come through self-service onboarding (which requires the lister to be the payee).
+ * The price and payee below were read from each endpoint's live 402 and are pinned: the
+ * agent refuses to pay if the endpoint later asks for more or names another account.
+ * Re-check with `npm run curated:check -w @lyra/server` before changing them.
+ */
+export const curated: ApiRecord[] = [
+  {
+    slug: "xlm-price-reflector",
+    name: "XLM Price (Reflector)",
+    category: "finance",
+    access: "external",
+    summary: "The current XLM price in USD from the Reflector oracle on Soroban testnet, sold over x402.",
+    description:
+      "A third-party x402 endpoint (Paid XLM Price API, an open-source community demo). After the USDC payment settles through OpenZeppelin's facilitator, it reads Reflector Pulse and returns the latest XLM quote. LYRA does not run or control it.",
+    tags: ["xlm", "stellar", "lumens", "price", "crypto", "oracle", "reflector", "usd", "quote"],
+    capabilities: ["spot", "crypto-price"],
+    providerId: "paid-price-api",
+    latencyMs: 900,
+    availability: "third-party, testnet",
+    regions: ["stellar:testnet"],
+    rateLimitPerMinute: 20,
+    priceAtomic: "10000",
+    upstreamAtomic: "0",
+    pricingNotes: "0.001 USDC, set by the third party and paid straight to it. Terms checked 2026-12-28.",
+    currencies: ["XLM", "USD"],
+    operations: [{ id: "call", title: "Current XLM price", priceAtomic: "10000", path: "https://paid-price-api.vercel.app/price/xlm" }],
+    endpoint: {
+      url: "https://paid-price-api.vercel.app/price/xlm",
+      payTo: "GBGDV5QFZFZV5N32S4QWWYFBQFYZXEW2ZOTFXD77EHJULVIK24D5YSDA",
+      params: [],
+    },
+  },
 ];
 
-const indexed: ApiRecord[] = indexedSeeds.map(([slug, name, category, summary, tagLine, priceAtomic]) => ({
-  slug,
-  name,
-  category,
-  access: "indexed",
-  summary,
-  description: `${summary} LYRA keeps this listing so an agent can discover it. Calling it would mean proxying a service we have no authorization to resell, so the resource route does not exist.`,
-  tags: tagLine.split(","),
-  capabilities: tagLine.split(",").slice(0, 3),
-  providerId: "index",
-  latencyMs: 0,
-  availability: "not connected",
-  regions: ["unspecified"],
-  rateLimitPerMinute: 0,
-  priceAtomic,
-  upstreamAtomic: "0",
-  pricingNotes: "Listed price is the provider's published per-call figure. It cannot be paid through LYRA until an authorization is on file.",
-  currencies: [],
-  operations: [],
-}));
-
-export const apis: ApiRecord[] = [...live, ...indexed];
+export const apis: ApiRecord[] = [...live, ...curated];

@@ -11,8 +11,18 @@ export const CATEGORIES = [
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number];
-export type Access = "adapter" | "native" | "indexed";
-export type OperationId = "spot" | "compare" | "current" | "holidays" | "fees";
+/** adapter and native: LYRA's own routes. external: a provider's own x402 endpoint, listed through onboarding. */
+export type Access = "adapter" | "native" | "external";
+/** "call" is the single operation of an external listing. */
+export type OperationId = "spot" | "compare" | "current" | "holidays" | "fees" | "call";
+
+/** A query parameter an external endpoint accepts. */
+export type ParamSpec = {
+  name: string;
+  description: string;
+  required: boolean;
+  example: string;
+};
 
 export type Operation = {
   id: OperationId;
@@ -42,13 +52,18 @@ export type ApiRecord = {
   operations: Operation[];
   /** "any" or an explicit set. Only executable APIs are checked. */
   currencies: "any" | string[];
+  /** External listings only: where to call, whom to pay, and what it takes. */
+  endpoint?: { url: string; payTo: string; params: ParamSpec[] };
+  /** External listings only: the wallet that listed it. */
+  ownerAccount?: string;
 };
 
 export type ProviderRecord = {
   id: string;
   name: string;
   legalName: string;
-  status: "authorized" | "indexed";
+  /** authorized: LYRA adapter. self_listed: a provider listed its own endpoint. curated: LYRA listed a third party's endpoint. */
+  status: "authorized" | "self_listed" | "curated";
   model: Access;
   credentialRef: string | null;
   credentialIsolation: string;
@@ -57,6 +72,29 @@ export type ProviderRecord = {
   termsUrl: string | null;
   authorizedAt: string | null;
   scope: string[];
+};
+
+/** A provider's own x402 endpoint, listed through onboarding. */
+export type Listing = {
+  slug: string;
+  /** The wallet that listed it. Payments must go to this account. */
+  ownerAccount: string;
+  name: string;
+  summary: string;
+  description: string;
+  category: Category;
+  tags: string[];
+  /** https URL answered with GET. */
+  url: string;
+  params: ParamSpec[];
+  /** Terms seen when the endpoint was last verified. The agent refuses to pay anything else. */
+  priceAtomic: string;
+  payTo: string;
+  latencyMs: number;
+  status: "active" | "paused";
+  createdAt: string;
+  updatedAt: string;
+  verifiedAt: string;
 };
 
 export type Policy = {
@@ -103,6 +141,8 @@ export type LedgerState = {
   /** Payments verified and held while the upstream call runs, keyed by nonce. */
   pending: Record<string, Reservation>;
   receipts: Receipt[];
+  /** Provider listings. Older ledger files have none. */
+  listings?: Listing[];
 };
 
 export type StepId =

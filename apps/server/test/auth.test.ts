@@ -56,10 +56,10 @@ async function signIn(keypair: Keypair): Promise<{ cookie: string; body: { accou
   return { cookie: setCookie.split(";")[0], body: (await response.json()) as { account: string; owner: boolean } };
 }
 
-const pause = (cookie: string, paused: boolean, contentType = "application/json") =>
+const pause = (cookie: string, paused: boolean) =>
   fetch(`${base}/v1/policy`, {
     method: "PUT",
-    headers: { "content-type": contentType, cookie },
+    headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({ paused }),
   });
 
@@ -92,9 +92,13 @@ test("another wallet signs in but may not spend or change the policy", async () 
   assert.equal(((await run.json()) as { error: string }).error, "not_owner");
 });
 
-test("a cookie-authenticated write that is not JSON is refused", async () => {
+test("a cookie-authenticated POST that is not JSON is refused", async () => {
   const { cookie } = await signIn(owner);
-  const response = await pause(cookie, true, "text/plain");
+  const response = await fetch(`${base}/v1/agent/run`, {
+    method: "POST",
+    headers: { "content-type": "text/plain", cookie },
+    body: JSON.stringify({ instruction: "weather in Lagos" }),
+  });
   assert.equal(response.status, 403);
   assert.equal(((await response.json()) as { error: string }).error, "csrf");
 });

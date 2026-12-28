@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { Operation } from "@/lib/types";
+import type { Operation, ParamSpec } from "@/lib/types";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
 
-export function CallPanel({ slug, operations }: { slug: string; operations: Operation[] }) {
+export function CallPanel({ slug, operations, params: declared = [] }: { slug: string; operations: Operation[]; params?: ParamSpec[] }) {
   const [operation, setOperation] = useState(operations[0]?.id ?? "");
   const [base, setBase] = useState("USD");
   const [quote, setQuote] = useState(slug === "frankfurter-ecb" ? "EUR" : "NGN");
@@ -15,6 +15,7 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
   const [message, setMessage] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [auth, setAuth] = useState<AuthProblem>(null);
+  const [args, setArgs] = useState<Record<string, string>>(() => Object.fromEntries(declared.map((param) => [param.name, param.example])));
 
   const selected = operations.find((item) => item.id === operation) ?? operations[0];
   const needsPair = selected?.id === "spot" || selected?.id === "compare";
@@ -32,6 +33,7 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
     }
     if (needsPlace) params.place = place;
     if (needsCountry) params.country = country;
+    if (selected?.id === "call") Object.assign(params, args);
     const response = await fetch("/api/v1/execute", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -42,7 +44,8 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
     setAuth(authProblem(response.status));
     if (authProblem(response.status)) return;
     if (body.status === "completed") {
-      setMessage(String(body.data?.text ?? "Paid and returned."));
+      const data = body.data ?? {};
+      setMessage(typeof data.text === "string" ? data.text : data.response !== undefined ? JSON.stringify(data.response).slice(0, 600) : "Paid and returned.");
       setReceiptId(body.receipt?.id ?? null);
       return;
     }
@@ -85,6 +88,19 @@ export function CallPanel({ slug, operations }: { slug: string; operations: Oper
           <input value={country} onChange={(event) => setCountry(event.target.value)} />
         </label>
       )}
+      {selected?.id === "call" &&
+        declared.map((param) => (
+          <label key={param.name}>
+            {param.name}
+            {param.required ? "" : " (optional)"}
+            <input
+              value={args[param.name] ?? ""}
+              placeholder={param.example}
+              onChange={(event) => setArgs((current) => ({ ...current, [param.name]: event.target.value }))}
+            />
+            <small className="quiet">{param.description}</small>
+          </label>
+        ))}
       <button className="btn" type="button" onClick={call} disabled={pending}>
         {pending ? "Settling" : `Pay ${selected?.priceUsdc ?? ""} USDC`}
       </button>

@@ -230,12 +230,14 @@ export function requireWallet(req: Request, res: Response, next: NextFunction) {
 }
 
 /**
- * Cookie-authenticated writes must be JSON. A cross-site page cannot send a JSON
+ * Cookie-authenticated POSTs must be JSON. A cross-site page cannot send a JSON
  * body without a CORS preflight, which the allowlist refuses; SameSite=Lax already
  * keeps the cookie off cross-site POSTs in current browsers. This is the second lock.
  */
 function sameSiteWrite(req: Request): boolean {
-  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return true;
+  // A cross-site form can only GET or POST; DELETE, PUT and PATCH need a preflight the
+  // allowlist refuses. POST is the one write that must prove it is JSON.
+  if (req.method !== "POST") return true;
   return (req.header("content-type") ?? "").toLowerCase().startsWith("application/json");
 }
 

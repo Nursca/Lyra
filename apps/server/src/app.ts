@@ -3,13 +3,14 @@ import express from "express";
 import type { Express, NextFunction, Request, Response } from "express";
 import type { Server } from "node:http";
 import { executePaid, runAgent } from "./agent.js";
-import { catalogueStats, getApi, getProvider, listApis, listProviders } from "./catalogue.js";
+import { catalogueStats, getApi, getProvider, listApis, listProviders, loadCatalogue } from "./catalogue.js";
 import { applyPolicy, handleMcp } from "./mcp.js";
 import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
 import { registerResources } from "./resources.js";
 import { store, type AccountState } from "./store.js";
-import { AuthError, buildChallenge, caller, clearedSessionCookie, issueSession, requireOwner, sessionCookie, verifyChallenge } from "./auth.js";
+import { AuthError, buildChallenge, caller, clearedSessionCookie, issueSession, requireOwner, requireWallet, sessionCookie, verifyChallenge } from "./auth.js";
+import { registerListingRoutes } from "./listing-routes.js";
 import { allowedOrigins, ownerAddress } from "./config.js";
 import { ConfigError, payerPublicKey, payToAddress } from "./keys.js";
 import { formatUsdc, STELLAR, subAtomic } from "./stellar.js";
@@ -18,7 +19,7 @@ import type { OperationId } from "./types.js";
 import { localFacilitator, NETWORK, settlementMode, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
 
-const OPERATIONS: OperationId[] = ["spot", "compare", "current", "holidays", "fees"];
+const OPERATIONS: OperationId[] = ["spot", "compare", "current", "holidays", "fees", "call"];
 
 export function createApp() {
   const app = express();
@@ -45,6 +46,15 @@ export function createApp() {
     }),
   );
 
+  // Catalogue reads see provider listings; refresh this instance's snapshot when it is stale.
+  app.use((req, _res, next) => {
+    if (req.path === "/mcp" || (req.path.startsWith("/v1/") && !req.path.startsWith("/v1/resources/") && !req.path.startsWith("/v1/auth/"))) {
+      loadCatalogue().then(() => next(), next);
+      return;
+    }
+    next();
+  });
+
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "lyra", x402: 2, network: NETWORK });
   });
@@ -56,7 +66,7 @@ export function createApp() {
   app.get("/v1/catalogue", (req, res) => {
     const category = typeof req.query.category === "string" && isCategory(req.query.category) ? req.query.category : "";
     const access =
-      req.query.access === "adapter" || req.query.access === "native" || req.query.access === "indexed"
+      req.query.access === "adapter" || req.query.access === "native" || req.query.access === "external"
         ? req.query.access
         : "";
     const result = listApis({
@@ -204,6 +214,7 @@ export function createApp() {
   });
 
   registerResources(app);
+  registerListingRoutes(app, requireWallet);
 
   app.post("/v1/agent/run", requireOwner, async (req, res) => {
     const instruction = String(req.body?.instruction ?? "");

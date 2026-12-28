@@ -476,6 +476,22 @@ button, input, select, textarea { font: inherit; color: inherit; }
   outline: none;
 }
 
+.provider-form { display: grid; gap: 0.9rem; max-width: 860px; }
+.provider-form label:not(.check) { display: grid; gap: 0.3rem; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.provider-form input:not([type="checkbox"]), .provider-form select, .provider-form textarea {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--ink);
+  padding: 0.55rem 0;
+  outline: none;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 15px;
+}
+.provider-form textarea { resize: vertical; }
+.call small { text-transform: none; letter-spacing: normal; }
+
 .agent-layout {
   display: grid;
   grid-template-columns: 1fr 0.9fr;

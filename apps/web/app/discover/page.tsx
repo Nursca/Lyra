@@ -6,7 +6,7 @@ import type { Access, ApiSummary } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 const categories = ["", "finance", "weather", "research", "data", "maps", "commerce", "developer"];
-const accesses = ["", "adapter", "native", "indexed"];
+const accesses = ["", "adapter", "native", "external"];
 
 export default async function DiscoverPage({
   searchParams,

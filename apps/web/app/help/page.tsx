@@ -17,7 +17,7 @@ export default function HelpPage() {
           <span className="num">02</span>
           <div>
             <h3>Discovery</h3>
-            <p>The agent searches names, tags, and capabilities. Indexed services stay visible so the catalogue is honest about what it does not yet have rights to call.</p>
+            <p>The agent searches names, tags, and capabilities across LYRA's own adapters and the x402 endpoints independent providers have listed. Every listing in the catalogue can be called and paid for.</p>
           </div>
         </li>
         <li data-state="done">
