@@ -108,6 +108,29 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--muted);
 }
 
+.wallet { position: relative; display: inline-flex; }
+.wallet-btn {
+  min-height: 30px;
+  padding: 0.35rem 0.7rem;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wallet-error {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  width: 16rem;
+  padding: 0.5rem 0.6rem;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  z-index: 20;
+}
+
 .menu-toggle { display: none; }
 
 .hero {

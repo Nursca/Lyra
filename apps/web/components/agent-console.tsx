@@ -4,9 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { formatDay, formatRate, shortAccount } from "@/lib/money";
 import type { AgentResult, Candidate, Receipt } from "@/lib/types";
-import { ownerHeaders } from "@/lib/owner";
 import { settlementLabel } from "@/lib/settlement";
-import { OwnerKeyPrompt } from "./owner-key";
+import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
 
 const STEPS = [
   ["instruction", "Instruction"],
@@ -33,7 +32,7 @@ export function AgentConsole() {
   const [done, setDone] = useState<Set<StepId>>(new Set());
   const [details, setDetails] = useState<Record<string, Record<string, unknown>>>({});
   const [result, setResult] = useState<AgentResult | null>(null);
-  const [needsKey, setNeedsKey] = useState(false);
+  const [auth, setAuth] = useState<AuthProblem>(null);
 
   async function run() {
     setRunning(true);
@@ -44,11 +43,14 @@ export function AgentConsole() {
     try {
       const response = await fetch("/api/v1/agent/run", {
         method: "POST",
-        headers: { "content-type": "application/json", accept: "application/x-ndjson", ...ownerHeaders() },
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
         body: JSON.stringify({ instruction }),
       });
-      setNeedsKey(response.status === 401);
-      if (response.status === 401) return;
+      setAuth(authProblem(response.status));
+      if (authProblem(response.status)) {
+        setRunning(false);
+        return;
+      }
       if (!response.ok || !response.body) {
         setError("The agent could not start.");
         setRunning(false);
@@ -109,14 +111,13 @@ export function AgentConsole() {
           </button>
         </div>
         {error && <p className="note">{error}</p>}
-        {needsKey && (
-          <OwnerKeyPrompt
-            onSaved={() => {
-              setNeedsKey(false);
-              void run();
-            }}
-          />
-        )}
+        <SignInPrompt
+          problem={auth}
+          onSignedIn={() => {
+            setAuth(null);
+            void run();
+          }}
+        />
         <ol className="steps">
           {STEPS.map(([id, title], index) => (
             <li key={id} data-state={done.has(id) ? "done" : "wait"}>

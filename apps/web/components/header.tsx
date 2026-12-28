@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { ApiSummary } from "@/lib/types";
 import { IconBag, IconHeart, IconSearch, IconUser } from "./icons";
+import { WalletButton } from "./wallet-button";
 
 const links = [
   { href: "/discover?category=finance", label: "Finance", key: "finance" },
@@ -75,6 +76,7 @@ export function Header() {
           LYRA
         </Link>
         <div className="nav-tools">
+          <WalletButton />
           {balance && (
             <Link href="/policy" className="balance-chip">
               {balance} USDC

@@ -9,8 +9,8 @@ import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
 import { registerResources } from "./resources.js";
 import { store, type AccountState } from "./store.js";
-import { requireOwner } from "./auth.js";
-import { allowedOrigins } from "./config.js";
+import { AuthError, buildChallenge, caller, clearedSessionCookie, issueSession, requireOwner, sessionCookie, verifyChallenge } from "./auth.js";
+import { allowedOrigins, ownerAddress } from "./config.js";
 import { ConfigError, payerPublicKey, payToAddress } from "./keys.js";
 import { formatUsdc, STELLAR, subAtomic } from "./stellar.js";
 import type { PaymentPayload, PaymentRequirements } from "@x402/core/types";
@@ -38,7 +38,7 @@ export function createApp() {
   app.use(
     cors({
       // Only listed browser origins get CORS headers. Server-to-server calls
-      // carry no Origin and are unaffected; protected routes still need the owner key.
+      // carry no Origin and are unaffected; protected routes still need the owner.
       origin: (origin, callback) => callback(null, !origin || origins.includes(origin)),
       allowedHeaders: ["content-type", "authorization", "payment-signature", "accept"],
       exposedHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-RateLimit-Limit", "X-RateLimit-Remaining"],
@@ -82,6 +82,53 @@ export function createApp() {
       operations: api.operations.map((operation) => ({ ...operation, priceUsdc: formatUsdc(operation.priceAtomic) })),
       provider,
     });
+  });
+
+  // Wallet sign-in (SEP-10). The browser asks for a challenge, the wallet signs it,
+  // and the signed challenge is exchanged for an HttpOnly session cookie.
+  app.get("/v1/auth/challenge", (req, res) => {
+    const account = String(req.query.account ?? "").trim();
+    try {
+      res.set("cache-control", "no-store");
+      res.json(buildChallenge(account, serviceOrigin(app.locals.origin)));
+    } catch (error) {
+      if (error instanceof AuthError) {
+        res.status(error.status).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  app.post("/v1/auth/session", async (req, res) => {
+    const transaction = String(req.body?.transaction ?? "");
+    if (!transaction) {
+      res.status(400).json({ error: "transaction_required", message: "Send the signed challenge as transaction." });
+      return;
+    }
+    try {
+      const account = await verifyChallenge(transaction, serviceOrigin(app.locals.origin));
+      const { token, expiresAt } = issueSession(account);
+      res.set("Set-Cookie", sessionCookie(token, expiresAt - Math.floor(Date.now() / 1000)));
+      res.json(sessionView(account));
+    } catch (error) {
+      if (error instanceof AuthError) {
+        res.status(error.status).json({ error: error.code, message: error.message });
+        return;
+      }
+      throw error;
+    }
+  });
+
+  app.get("/v1/auth/session", (req, res) => {
+    res.set("cache-control", "no-store");
+    const who = caller(req);
+    res.json(sessionView(who.via === "wallet" ? who.account : null));
+  });
+
+  app.delete("/v1/auth/session", (_req, res) => {
+    res.set("Set-Cookie", clearedSessionCookie());
+    res.json({ account: null, owner: false });
   });
 
   app.get("/v1/providers", (_req, res) => {
@@ -250,6 +297,11 @@ function forwardAsyncErrors(app: Express) {
       );
     };
   }
+}
+
+function sessionView(account: string | null) {
+  const owner = ownerAddress();
+  return { account, owner: Boolean(account && account === owner), ownerConfigured: Boolean(owner) };
 }
 
 async function walletView() {
