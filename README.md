@@ -87,13 +87,42 @@ LYRA_TEST_DATABASE_URL=postgres://... npx tsx --test apps/server/test/store.test
 
 ## Authorization
 
-Indexing an API does not grant the right to proxy it.
+Every listing in the catalogue can be called and paid for.
 
 - **Adapter.** A public upstream (currency-api, Frankfurter, Open-Meteo, Nager.Date) is called only where terms allow a demonstration. The listed price is LYRA's access fee. Upstream cost on these sources is zero, and that split is shown on the API page.
 - **Native.** The fee oracle is LYRA's own x402 resource over public Horizon fee stats.
-- **Indexed.** Metadata only. There is no resource route and no pay button.
+- **External.** An independent provider's own x402 endpoint, listed through provider onboarding (below). The agent pays the provider directly; LYRA takes no cut.
 
 Credentials, when a provider later requires one, are read from an environment variable named on the provider record. The value is never returned to the client. Rate limits are enforced per provider before settlement.
+
+## Provider onboarding
+
+Anyone who runs an x402 endpoint on Stellar testnet can list it at `/providers`:
+
+1. Sign in with the Stellar wallet that receives the endpoint's payments.
+2. Give the endpoint URL, a name, a summary, a category and up to six query parameters, each with an example.
+3. LYRA calls the endpoint with the examples, without paying. It must answer `402 Payment Required` with x402 v2 terms: scheme `exact`, network `stellar:testnet`, testnet USDC, more than zero and at most 1 USDC, and `payTo` equal to the signed-in wallet. Only then is the endpoint listed.
+
+The price and payee seen at that check are stored. When the agent buys a call, it refuses to sign if the endpoint asks for more than that price or names a different payee, so a listing cannot be switched to charge more or pay someone else. After a price change, the provider re-checks the listing to update the stored terms. The endpoint settles through its own facilitator and must return a `PAYMENT-RESPONSE` header; without one LYRA records no receipt. The provider's response is passed to the agent as data only.
+
+Calls to provider endpoints go through a guarded client:
+- https only, on the standard port, with no credentials in the URL;
+- loopback, private, link-local and other reserved addresses are refused, both in the URL and after DNS resolution, so a hostname that later resolves to a private address is still refused;
+- redirects are not followed;
+- requests time out after 10 seconds and responses are capped at 512 KB.
+
+Each wallet may run 10 checks a minute and hold 20 listings. `LYRA_ALLOW_PRIVATE_ENDPOINTS=1` permits local endpoints in development and tests only; it is ignored in production.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /v1/provider/listings` | The signed-in wallet's listings |
+| `POST /v1/provider/listings/check` | Check an endpoint without listing it |
+| `POST /v1/provider/listings` | Check and list |
+| `POST /v1/provider/listings/:slug/verify` | Re-check terms after a change |
+| `PATCH /v1/provider/listings/:slug` | `{ "status": "active" \| "paused" }` |
+| `DELETE /v1/provider/listings/:slug` | Remove a listing |
+
+Listings live in Postgres (`lyra_listings`) or the file store. Each server instance refreshes its catalogue snapshot every 10 seconds, and at once after its own writes. The LLM planner can buy listed APIs; the rule-based planner only fills LYRA's own operations.
 
 ## Agent planning
 

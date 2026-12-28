@@ -9,7 +9,8 @@
     "mcp": "tsx src/mcp-stdio.ts",
     "test": "tsx --test test/*.test.ts",
     "testnet:setup": "tsx scripts/testnet-setup.ts",
-    "testnet:e2e": "tsx scripts/testnet-e2e.ts"
+    "testnet:e2e": "tsx scripts/testnet-e2e.ts",
+    "curated:check": "tsx scripts/curated-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

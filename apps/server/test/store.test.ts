@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { after, describe, test } from "node:test";
 import { FileStore, type AccountState, type Store } from "../src/store.js";
-import type { Receipt } from "../src/types.js";
+import type { Receipt, Listing } from "../src/types.js";
 
 /**
  * One contract, two stores. Postgres runs when LYRA_TEST_DATABASE_URL is set, in a
@@ -124,6 +124,38 @@ function contract(name: string, make: () => Promise<Store>) {
       assert.equal(outcomes.filter((outcome) => outcome === null).length, 1);
       assert.equal(BigInt(before) - BigInt((await store.account()).simulatedBalanceAtomic), 7n);
       assert.equal((await store.simulatedState(nonce)).nonceUsed, true);
+    });
+
+    test("provider listings are added once, updated and deleted", async () => {
+      const store = await make();
+      const slug = `listing-${randomBytes(4).toString("hex")}`;
+      const now = new Date().toISOString();
+      const listing: Listing = {
+        slug,
+        ownerAccount: "GBWBD66VQAXNYGRYYN2QOCARY3KRESJLK4KEGLRSW32RRBQXVCZFPZP3",
+        name: "Quote Desk",
+        summary: "A price quote for a ticker.",
+        description: "A price quote for a ticker.",
+        category: "finance",
+        tags: ["quotes"],
+        url: "https://quotes.example.com/v1/quote",
+        params: [{ name: "symbol", description: "Ticker", required: true, example: "XLM" }],
+        priceAtomic: "20000",
+        payTo: "GBWBD66VQAXNYGRYYN2QOCARY3KRESJLK4KEGLRSW32RRBQXVCZFPZP3",
+        latencyMs: 100,
+        status: "active",
+        createdAt: now,
+        updatedAt: now,
+        verifiedAt: now,
+      };
+      const [first, second] = await Promise.all([store.insertListing(listing), store.insertListing({ ...listing, name: "Other" })]);
+      assert.equal(Number(first) + Number(second), 1, "one slug, one listing");
+      await store.updateListing({ ...listing, status: "paused" });
+      const found = (await store.listings()).find((item) => item.slug === slug);
+      assert.equal(found?.status, "paused");
+      assert.deepEqual(found?.params, listing.params);
+      await store.deleteListing(slug);
+      assert.equal((await store.listings()).some((item) => item.slug === slug), false);
     });
   });
 }

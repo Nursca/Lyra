@@ -1,4 +1,6 @@
-export type Access = "adapter" | "native" | "indexed";
+export type Access = "adapter" | "native" | "external";
+
+export type ParamSpec = { name: string; description: string; required: boolean; example: string };
 
 export type ApiSummary = {
   slug: string;
@@ -45,6 +47,28 @@ export type ApiDetail = ApiSummary & {
   regions: string[];
   operations: Operation[];
   provider: Provider | null;
+  endpoint?: { url: string; payTo: string; params: ParamSpec[] };
+  ownerAccount?: string;
+};
+
+export type Listing = {
+  slug: string;
+  ownerAccount: string;
+  name: string;
+  summary: string;
+  description: string;
+  category: string;
+  tags: string[];
+  url: string;
+  params: ParamSpec[];
+  priceAtomic: string;
+  priceUsdc: string;
+  payTo: string;
+  latencyMs: number;
+  status: "active" | "paused";
+  createdAt: string;
+  updatedAt: string;
+  verifiedAt: string;
 };
 
 export type Wallet = {

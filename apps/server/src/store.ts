@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Category, LedgerState, Policy, Receipt } from "./types.js";
+import type { Category, LedgerState, Listing, Policy, Receipt } from "./types.js";
 import { addAtomic, subAtomic, todayUtc } from "./stellar.js";
 import { adoptLegacyDevKeys, ConfigError } from "./keys.js";
 import { isProduction } from "./config.js";
@@ -47,6 +47,13 @@ export interface Store {
   /** Claim a payment header for the duration of one request. False if another request holds it. */
   holdPayment(key: string, seconds: number): Promise<boolean>;
   releasePayment(key: string): Promise<void>;
+  /** Every provider listing, newest first. Listings are shared by the whole marketplace, not one agent account. */
+  listings(): Promise<Listing[]>;
+  /** Add a listing. False if the slug is taken. */
+  insertListing(listing: Listing): Promise<boolean>;
+  /** Replace a listing that exists. */
+  updateListing(listing: Listing): Promise<void>;
+  deleteListing(slug: string): Promise<void>;
   /** Simulated facilitator: read nonce and balance. */
   simulatedState(nonce: string): Promise<SimulatedCheck>;
   /** Simulated facilitator: run `check`, then mark the nonce used and debit, atomically. */
@@ -233,6 +240,32 @@ export class FileStore implements Store {
 
   async releasePayment(key: string) {
     this.held.delete(key);
+  }
+
+  listings() {
+    return this.locked((state) => structuredClone(state.listings ?? []));
+  }
+
+  insertListing(listing: Listing) {
+    return this.locked((state) => {
+      state.listings ??= [];
+      if (state.listings.some((item) => item.slug === listing.slug)) return false;
+      state.listings.unshift(structuredClone(listing));
+      return true;
+    });
+  }
+
+  async updateListing(listing: Listing) {
+    await this.locked((state) => {
+      const index = (state.listings ?? []).findIndex((item) => item.slug === listing.slug);
+      if (index >= 0) state.listings![index] = structuredClone(listing);
+    });
+  }
+
+  async deleteListing(slug: string) {
+    await this.locked((state) => {
+      state.listings = (state.listings ?? []).filter((item) => item.slug !== slug);
+    });
   }
 
   simulatedState(nonce: string) {

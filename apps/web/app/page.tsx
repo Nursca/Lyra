@@ -13,7 +13,7 @@ export default async function HomePage() {
   const apis = (
     await Promise.all(featured.map((slug) => apiGet<ApiSummary>(`/v1/catalogue/${slug}`)))
   ).filter((api): api is ApiSummary => Boolean(api));
-  const stats = await apiGet<{ total: number; executable: number; indexed: number }>("/v1/stats");
+  const stats = await apiGet<{ total: number; executable: number; external: number }>("/v1/stats");
 
   return (
     <main>
@@ -71,7 +71,7 @@ export default async function HomePage() {
           </div>
           <div>
             <h3>RESEARCH</h3>
-            <p>Sources, indexed until authorized.</p>
+            <p>Sources, from LYRA and independent providers.</p>
             <span>OPEN RESEARCH →</span>
           </div>
         </Link>
@@ -86,7 +86,7 @@ export default async function HomePage() {
             request
           </h2>
           <p className="lede">
-            Give an instruction. The agent searches the catalogue, refuses anything without provider authorization, accepts a USDC price, and returns the figure with a receipt.
+            Give an instruction. The agent searches the catalogue, pays only the terms each provider verified, accepts a USDC price, and returns the figure with a receipt.
           </p>
           <Link className="btn" href="/discover">
             Explore catalogue
@@ -138,7 +138,7 @@ export default async function HomePage() {
         </div>
         {stats && (
           <p className="quiet" style={{ marginTop: "1.4rem" }}>
-            {stats.executable} executable · {stats.indexed} indexed · {stats.total} in this deployment
+            {stats.total} callable · {stats.external} from independent providers · <Link href="/providers">list your API</Link>
           </p>
         )}
       </section>

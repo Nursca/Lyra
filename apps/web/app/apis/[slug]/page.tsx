@@ -35,12 +35,12 @@ export default async function ApiPage({ params }: { params: Promise<{ slug: stri
         </div>
         <div>
           <h1 style={{ fontSize: "clamp(3rem, 6vw, 5rem)" }}>{api.name}</h1>
-          <p className="price-xl">{api.access === "indexed" ? api.priceUsdc : `from ${api.priceUsdc}`} USDC</p>
+          <p className="price-xl">{api.access === "external" ? api.priceUsdc : `from ${api.priceUsdc}`} USDC</p>
           <p className="lede">{api.description}</p>
           <dl className="facts">
             <div>
               <dt>Access</dt>
-              <dd>{api.access === "indexed" ? "Indexed. Execution is off." : api.access === "native" ? "Native x402 resource." : "Authorized adapter."}</dd>
+              <dd>{api.access === "external" ? "The provider's own x402 endpoint, paid directly." : api.access === "native" ? "Native x402 resource." : "Authorized adapter."}</dd>
             </div>
             <div>
               <dt>Provider</dt>
@@ -50,10 +50,21 @@ export default async function ApiPage({ params }: { params: Promise<{ slug: stri
               <dt>Price note</dt>
               <dd>{api.pricingNotes}</dd>
             </div>
-            <div>
-              <dt>Upstream</dt>
-              <dd>{formatUsdc(api.upstreamAtomic)} USDC passed through. The rest is the access fee.</dd>
-            </div>
+            {api.endpoint ? (
+              <div>
+                <dt>Endpoint</dt>
+                <dd style={{ wordBreak: "break-all" }}>
+                  {api.endpoint.url}
+                  <br />
+                  Pays {api.endpoint.payTo}
+                </dd>
+              </div>
+            ) : (
+              <div>
+                <dt>Upstream</dt>
+                <dd>{formatUsdc(api.upstreamAtomic)} USDC passed through. The rest is the access fee.</dd>
+              </div>
+            )}
             <div>
               <dt>Rate limit</dt>
               <dd>{api.rateLimitPerMinute ? `${api.rateLimitPerMinute} requests / minute` : "Not connected"}</dd>
@@ -77,7 +88,7 @@ export default async function ApiPage({ params }: { params: Promise<{ slug: stri
             </p>
           )}
           {api.operations.length > 0 ? (
-            <CallPanel slug={api.slug} operations={api.operations} />
+            <CallPanel slug={api.slug} operations={api.operations} params={api.endpoint?.params} />
           ) : (
             <p className="note">This listing stays in the index until the provider authorizes an adapter or a native x402 endpoint. There is no pay button.</p>
           )}

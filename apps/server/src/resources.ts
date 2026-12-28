@@ -63,7 +63,7 @@ function sameTerms(accepted: PaymentRequirements | undefined, expected: PaymentR
 async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   const api = getApi(spec.slug);
   const operation = api?.operations.find((item) => item.id === spec.operation);
-  if (!api || api.access === "indexed" || !operation) {
+  if (!api || api.access === "external" || !operation) {
     res.status(404).json({ error: "This API is not executable." });
     return;
   }

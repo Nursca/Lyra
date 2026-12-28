@@ -26,16 +26,12 @@ after(async () => {
   });
 });
 
-test("catalogue search ranks the naira adapter and keeps indexed FX visible", async () => {
+test("catalogue search ranks the naira adapter and lists only callable APIs", async () => {
   const response = await fetch(`${base}/v1/catalogue?q=${encodeURIComponent("usd ngn naira exchange rate historical")}`);
-  const body = (await response.json()) as { items: Array<{ slug: string; access: string }> };
-  const slugs = body.items.map((item) => item.slug);
-  assert.ok(slugs.includes("meridian-fx"));
-  assert.ok(slugs.includes("northline-fx"));
-  const indexed = await fetch(`${base}/v1/catalogue/northline-fx`);
-  const northline = (await indexed.json()) as { access: string; operations: unknown[] };
-  assert.equal(northline.access, "indexed");
-  assert.equal(northline.operations.length, 0);
+  const body = (await response.json()) as { items: Array<{ slug: string; access: string; operations: unknown[] }> };
+  assert.equal(body.items[0]?.slug, "meridian-fx");
+  assert.ok(body.items.every((item) => item.operations.length > 0));
+  assert.equal((await fetch(`${base}/v1/catalogue/northline-fx`)).status, 404);
 });
 
 test("an unprotected resource answers 402 with a Stellar USDC requirement", async () => {
@@ -78,7 +74,6 @@ test("the agent compares USD and NGN with yesterday and settles one receipt", as
   assert.equal(body.result.selected?.slug, "meridian-fx");
   assert.equal(body.result.selected?.priceAtomic, "30000");
   assert.equal(body.result.candidates.find((item) => item.slug === "frankfurter-ecb")?.eligible, false);
-  assert.equal(body.result.candidates.find((item) => item.slug === "northline-fx")?.eligible, false);
   assert.ok(body.result.data);
   assert.equal(typeof body.result.data?.today.rate, "number");
   assert.notEqual(body.result.data?.today.date, body.result.data?.yesterday.date);

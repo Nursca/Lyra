@@ -26,7 +26,7 @@ export function Footer() {
         <a href="https://stellar.org/x402">Stellar x402</a>
         <a href="https://github.com/x402-foundation/x402">x402 specification</a>
       </div>
-      <p className="legal">Testnet USDC contract CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA. Indexed listings are not for sale.</p>
+      <p className="legal">Testnet USDC contract CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA. Independent listings are sold and settled by their providers.</p>
     </footer>
   );
 }
