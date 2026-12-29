@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Operation, ParamSpec } from "@/lib/types";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { ApprovePayment } from "./approve-payment";
+import type { Confirmation } from "@/lib/types";
 
 export function CallPanel({ slug, operations, params: declared = [] }: { slug: string; operations: Operation[]; params?: ParamSpec[] }) {
   const [operation, setOperation] = useState(operations[0]?.id ?? "");
@@ -15,6 +17,7 @@ export function CallPanel({ slug, operations, params: declared = [] }: { slug: s
   const [message, setMessage] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [auth, setAuth] = useState<AuthProblem>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [args, setArgs] = useState<Record<string, string>>(() => Object.fromEntries(declared.map((param) => [param.name, param.example])));
 
   const selected = operations.find((item) => item.id === operation) ?? operations[0];
@@ -26,6 +29,7 @@ export function CallPanel({ slug, operations, params: declared = [] }: { slug: s
     setPending(true);
     setMessage(null);
     setReceiptId(null);
+    setConfirmation(null);
     const params: Record<string, string> = {};
     if (needsPair) {
       params.base = base;
@@ -47,6 +51,10 @@ export function CallPanel({ slug, operations, params: declared = [] }: { slug: s
       const data = body.data ?? {};
       setMessage(typeof data.text === "string" ? data.text : data.response !== undefined ? JSON.stringify(data.response).slice(0, 600) : "Paid and returned.");
       setReceiptId(body.receipt?.id ?? null);
+      return;
+    }
+    if (body.status === "needs_confirmation" && body.confirmation) {
+      setConfirmation(body.confirmation);
       return;
     }
     setMessage(body.message ?? body.error ?? "The call did not settle.");
@@ -105,6 +113,7 @@ export function CallPanel({ slug, operations, params: declared = [] }: { slug: s
         {pending ? "Settling" : `Pay ${selected?.priceUsdc ?? ""} USDC`}
       </button>
       {message && <p className="note">{message}</p>}
+      {confirmation && <ApprovePayment key={JSON.stringify(confirmation)} confirmation={confirmation} />}
       <SignInPrompt
           problem={auth}
           onSignedIn={() => {

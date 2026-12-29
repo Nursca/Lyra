@@ -2,23 +2,71 @@
 
 A Stellar-native marketplace where an agent can discover an API, compare a per-request USDC price, and settle it with x402.
 
-The homepage follows the attached editorial layout: ivory ground, a taupe announcement bar, a serif wordmark, a black category band, and a product shelf. The catalogue behind it is a working slice, not a claim that 23,000 commercial APIs are connected.
+**Live:** https://lyra-sage.vercel.app (Stellar testnet). Public receipts: https://lyra-sage.vercel.app/receipts
 
-## Run
+An AI agent gets an instruction, finds an API in LYRA's catalogue, and pays for one call in USDC over [x402](https://www.x402.org/). Before anything is signed, LYRA checks the price and the payee against the catalogue and the owner's spending policy. The upstream API runs before the payment settles, so a failed call is never charged.
+
+## Proof on Stellar
+
+Every payment below is a real USDC transfer on Stellar testnet. Open any hash on Stellar Expert to check it.
+
+| | |
+| --- | --- |
+| Network | `stellar:testnet`, x402 v2 `exact` scheme |
+| USDC (SEP-41 contract) | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+| Agent account (payer) | [`GDDRDDISEFFDLV2ZTB6DRZ5HEYXVYHRCNRDHJVOUNHCIEYCC22L5NPL3`](https://stellar.expert/explorer/testnet/account/GDDRDDISEFFDLV2ZTB6DRZ5HEYXVYHRCNRDHJVOUNHCIEYCC22L5NPL3) |
+| LYRA payee | [`GBWBD66VQAXNYGRYYN2QOCARY3KRESJLK4KEGLRSW32RRBQXVCZFPZP3`](https://stellar.expert/explorer/testnet/account/GBWBD66VQAXNYGRYYN2QOCARY3KRESJLK4KEGLRSW32RRBQXVCZFPZP3) |
+
+| Payment | Paid to | Settled by | Transaction |
+| --- | --- | --- | --- |
+| Lagos weather (Open-Meteo), from the live app | LYRA | LYRA's facilitator | [`ed5b33aa…24de1`](https://stellar.expert/explorer/testnet/tx/ed5b33aaf935ba959296cfa8f13a066c739f79d0bd9b9fb84a571ad41bc24de1) |
+| USD/EUR rate (Frankfurter, ECB), from the live app | LYRA | LYRA's facilitator | [`9a167ad6…12098`](https://stellar.expert/explorer/testnet/tx/9a167ad66e4e5eb5e252bed756155bd35c8d9bd11bccdfb185082ef2b8312098) |
+| XLM price (Reflector oracle), a curated third-party endpoint | `GBGDV5QF…` | The provider's facilitator | [`9960cc43…5daa`](https://stellar.expert/explorer/testnet/tx/9960cc438d959c01de7fc3ed6b676a811302ec5e56f0cff2455b92ed27475daa) |
+
+The first two are on the live app's receipts page. The third shows LYRA paying an x402 endpoint it does not run: the agent pays the provider directly, and LYRA only checks the terms.
+
+Only the owner's wallet can spend from the live agent account, so judges can't run a paid call on the live site. Browse the catalogue and receipts there, or run LYRA locally (below), where every route is open and settlement is simulated unless you add testnet keys.
+
+## Built during the hackathon
+
+The first version (November 12–16) was a simulated marketplace: an illustrative catalogue, a mock signer, and a file ledger. Between December 23 and 29 it became a working product:
+
+- **Real testnet settlement** with the official x402 SDK (`@x402/core`, `@x402/stellar`): Soroban authorization entries, an in-process facilitator with sponsored fees, and receipts with Stellar Expert links.
+- **Security hardening:** owner-only spending routes, secrets kept out of the ledger, a CORS allowlist, and payment reservations that hold under concurrent requests.
+- **Postgres storage** (Neon), with every money operation in one row-locked transaction.
+- **LLM planning:** Claude Opus 5.5 plans the calls through strict tools, with up to 3 paid calls per instruction. Each one still passes the spending policy.
+- **Wallet sign-in** with Freighter over SEP-10, which replaced a shared owner key.
+- **Provider onboarding:** any wallet can list its own x402 endpoint. LYRA probes it, pins its price and payee, and refuses to pay if either changes.
+- **An owner approval step** above the confirmation line, and a permanent record of settled payments so one can't be replayed.
+- **CI** on GitHub Actions: typecheck, tests and the web build.
+
+## How to run
+
+You need Node.js 22 or later.
 
 ```bash
 npm install
-npm test
-npm run dev
+npm test        # the server test suite
+npm run dev     # API on http://127.0.0.1:4020, site on http://localhost:3000
 ```
 
-The API listens on `http://127.0.0.1:4020`. The site listens on `http://3000` and proxies `/api/*` to the API.
-
-Open `/agent` and run the default instruction:
+Open http://localhost:3000/agent and run the default instruction:
 
 > Find the current exchange rate between USD and NGN and compare it with yesterday's rate.
 
-The agent selects Meridian FX, receives HTTP 402, checks its spending policy, signs the payment, and returns both rates with a receipt.
+The agent picks the cheapest API that fits the policy, receives HTTP 402, checks its spending policy, signs the payment, and returns the rates with a receipt.
+
+**Locally, nothing needs configuring.** Owner routes are open because the dev server listens on 127.0.0.1 only. Settlement is **simulated** until you set `LYRA_FACILITATOR_SECRET` (or `LYRA_FACILITATOR_URL`): it runs the same x402 code path but signs ed25519 instead of a Soroban authorization, broadcasts nothing, and labels each receipt `simulated`. The ledger is a JSON file unless `DATABASE_URL` is set. The agent uses the rule-based planner unless a Claude credential is set (`ANTHROPIC_API_KEY`, or `ant auth login`).
+
+**To settle real payments on testnet:**
+
+```bash
+npm run testnet:setup -w @lyra/server   # creates and funds payer, payee and facilitator accounts, writes apps/server/.env
+# send testnet USDC to the payer it prints (https://faucet.circle.com, Stellar testnet)
+npm run testnet:e2e -w @lyra/server     # makes one real 0.001 USDC payment and prints the transaction hash
+```
+
+With those keys in `apps/server/.env`, `npm run dev` settles every paid call on testnet. Every variable is described in `apps/server/.env.example` and under [Configuration and security](#configuration-and-security).
 
 ## What settles
 
@@ -73,7 +121,7 @@ People sign in with a Stellar wallet (Freighter in the browser) using [SEP-10](h
 
 `GET /v1/auth/session` says who is signed in, and `DELETE /v1/auth/session` signs out. Any wallet can sign in. Only `LYRA_OWNER_ADDRESS` may use the owner-only routes; another wallet gets 403. Cookie-authenticated writes must be JSON, so a cross-site form cannot use the session. Scripts and MCP clients send `Authorization: Bearer <LYRA_OWNER_TOKEN>` instead.
 
-A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization.
+A paid request reserves its nonce and amount atomically before the upstream call. A second request carrying the same payment is refused before any upstream call. A failed upstream call releases the hold, and reservations expire with the authorization. Once a payment settles, its key is recorded for good (the `settled_payments` table), so replaying it later is refused before verification or any upstream call.
 
 ### Storage
 
@@ -140,10 +188,10 @@ In testnet mode the balance is the agent account's real USDC balance on Stellar.
 
 - Daily budget: 5 USDC
 - Per-request cap: 0.05 USDC
-- Autonomous line: 0.02 USDC
+- Confirmation line: 0.02 USDC
 - Categories: finance, weather, research, data, developer
 
-The agent picks the cheapest authorized API that can do the task and still fits the policy. A price above the line is refused and nothing is debited. Change the limits at `/policy` (owner wallet required).
+The agent picks the cheapest API that can do the task and still fits the policy. Above the confirmation line it never pays on its own. The run ends with `needs_confirmation`, and the console shows "Approve and pay". Approving sends the same call to `POST /v1/execute` with `"confirmed": true`, which only the owner can do. Approval lifts only the confirmation line; the per-request cap, the daily budget, the categories and the balance still apply. Change the limits at `/policy` (owner wallet required).
 
 ## MCP
 

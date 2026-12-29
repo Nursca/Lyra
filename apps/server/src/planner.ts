@@ -66,6 +66,7 @@ How to work:
 - Only call_paid_api on an operation that search_catalogue marked callable. When several APIs can answer, choose the cheapest.
 - Make a paid call only when its data is needed for the answer. Do not repeat a call that already succeeded. You can make at most ${MAX_PAID_CALLS} paid calls per instruction.
 - If a paid call is refused, do not try to work around the refusal; explain it in your answer.
+- If a paid call needs the owner's confirmation, do not buy the same data elsewhere to avoid it. Say what it costs and that the owner can approve it.
 - If nothing in the catalogue can answer, say so plainly and do not pay for anything.
 - Some APIs are listed by independent providers and run on their own servers (provider: "independent"). They have one operation, call, whose parameters are listed in search results; pass them in args. Prefer LYRA's own APIs when both can answer at the same price.
 
@@ -270,9 +271,12 @@ export async function* runLlmAgent(instruction: string, origin: string): AsyncGe
   }
   if (stopNote) answer = `${stopNote} ${answer}`.trim();
 
+  const pending = paidResults.find((paid) => paid.status === "needs_confirmation")?.confirmation;
   const status: AgentResult["status"] = completed.length
     ? "completed"
-    : paidResults.some((paid) => paid.status === "upstream_error")
+    : pending
+      ? "needs_confirmation"
+      : paidResults.some((paid) => paid.status === "upstream_error")
       ? "upstream_error"
       : paidResults.length
         ? "blocked"
@@ -287,6 +291,7 @@ export async function* runLlmAgent(instruction: string, origin: string): AsyncGe
     data: last?.paid.data ?? null,
     receipt: receipts[0] ?? null,
     receipts,
+    confirmation: pending,
     planner: { kind: "llm", model: PLANNER_MODEL, inputTokens, outputTokens, paidCalls },
     protocol: last?.paid.protocol ?? null,
   };
@@ -341,6 +346,8 @@ async function paidCall(input: Record<string, unknown>, origin: string, made: nu
   if (paid.status === "completed") {
     forModel.data = paid.data;
     forModel.paidUsdc = paid.receipt?.amountUsdc ?? null;
+  } else if (paid.status === "needs_confirmation") {
+    forModel.message = `${paid.message} LYRA did not pay. The owner can approve this call in the console.`;
   } else {
     forModel.message = paid.message;
   }

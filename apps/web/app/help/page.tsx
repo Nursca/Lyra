@@ -24,7 +24,7 @@ export default function HelpPage() {
           <span className="num">03</span>
           <div>
             <h3>Pricing</h3>
-            <p>Eligible APIs are the ones that cover the task, hold an authorization, and fit the spending policy. The cheapest of those is chosen.</p>
+            <p>Eligible APIs are the ones that cover the task and fit the spending policy: not paused, an allowed category, under the per-request cap and the day's remaining budget. The cheapest of those is chosen. If its price is above your confirmation line, the agent stops and asks you to approve the payment.</p>
           </div>
         </li>
         <li data-state="done">
@@ -32,7 +32,7 @@ export default function HelpPage() {
           <div>
             <h3>Payment</h3>
             <p>
-              The resource answers HTTP 402 with a base64 <code>PAYMENT-REQUIRED</code> header: scheme <code>exact</code>, network <code>stellar:testnet</code>, testnet USDC. The demo account signs an ed25519 authorization. A production wallet would sign a Soroban auth entry instead.
+              The resource answers HTTP 402 with a base64 <code>PAYMENT-REQUIRED</code> header: scheme <code>exact</code>, network <code>stellar:testnet</code>, testnet USDC. LYRA checks the price and payee against the catalogue and reserves the amount against your policy, then the agent account signs a Soroban authorization for that exact USDC transfer and retries with it in a <code>PAYMENT-SIGNATURE</code> header.
             </p>
           </div>
         </li>

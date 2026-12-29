@@ -141,6 +141,8 @@ export type LedgerState = {
   /** Payments verified and held while the upstream call runs, keyed by nonce. */
   pending: Record<string, Reservation>;
   receipts: Receipt[];
+  /** Keys of payments that settled, so a replayed payment never reaches the upstream again. */
+  settledPayments?: string[];
   /** Provider listings. Older ledger files have none. */
   listings?: Listing[];
 };
@@ -172,14 +174,18 @@ export type AgentEvent =
   | { type: "done"; result: AgentResult }
   | { type: "error"; error: string };
 
+export type Confirmation = { slug: string; name: string; operation: OperationId; params: Record<string, string>; amountUsdc: string };
+
 export type AgentResult = {
-  status: "completed" | "blocked" | "no_match" | "upstream_error";
+  status: "completed" | "blocked" | "no_match" | "upstream_error" | "needs_confirmation";
   instruction: string;
   answer: string;
   selected: CandidateView | null;
   candidates: CandidateView[];
   data: Record<string, unknown> | null;
   receipt: Receipt | null;
+  /** A payment the agent stopped before, waiting for the owner's approval. Approve by calling /v1/execute with confirmed: true. */
+  confirmation?: Confirmation;
   /** Every receipt this run settled, in order. The LLM planner can make several paid calls. */
   receipts?: Receipt[];
   /** Which planner ran, and for the LLM planner the model and token usage. */

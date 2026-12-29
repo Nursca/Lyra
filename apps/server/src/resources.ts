@@ -120,6 +120,12 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
   // One request per payment, across every server instance: a second request carrying the
   // same payment is refused before the upstream runs.
   const ledger = await store();
+  // A payment that already settled is refused for good, not only while a request holds it.
+  if (await ledger.paymentSettled(key)) {
+    const message = "This payment has already been settled.";
+    await refuse(402, message, { verify: { isValid: false, invalidReason: "replay", invalidMessage: message } });
+    return;
+  }
   if (!(await ledger.holdPayment(key, requirements.maxTimeoutSeconds))) {
     const message = "This payment is already in use by another request.";
     await refuse(402, message, { verify: { isValid: false, invalidReason: "replay", invalidMessage: message } });
@@ -156,6 +162,8 @@ async function gate(app: Express, req: Request, res: Response, spec: Spec) {
       res.status(402).json({ error: "settlement_failed", settlement });
       return;
     }
+    // Recorded before the hold is released, so no second request can slip in between.
+    await ledger.recordSettledPayment(key).catch((error) => console.error("Settled, but could not record the payment as settled", error));
     res.set("PAYMENT-RESPONSE", encodePaymentResponseHeader(settlement));
     res.json({ data, settlement });
   } finally {

@@ -129,8 +129,11 @@ export type Candidate = {
   reasons: string[];
 };
 
+export type Confirmation = { slug: string; name: string; operation: string; params: Record<string, string>; amountUsdc: string };
+
 export type AgentResult = {
-  status: "completed" | "blocked" | "no_match" | "upstream_error";
+  status: "completed" | "blocked" | "no_match" | "upstream_error" | "needs_confirmation";
+  confirmation?: Confirmation;
   instruction: string;
   answer: string;
   selected: Candidate | null;

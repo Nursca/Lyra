@@ -104,8 +104,10 @@ test("replayed payment signatures are rejected and not charged twice", async () 
   assert.equal(paid.status, 200);
   const again = await fetch(`${base}/v1/resources/fees`, { headers: { "PAYMENT-SIGNATURE": header } });
   assert.equal(again.status, 402);
-  const rejection = (await again.json()) as { verify?: { invalidReason?: string } };
+  const rejection = (await again.json()) as { verify?: { invalidReason?: string; invalidMessage?: string } };
   assert.equal(rejection.verify?.invalidReason, "replay");
+  // Refused from the permanent settled record, before verification or the upstream call.
+  assert.match(rejection.verify?.invalidMessage ?? "", /already been settled/);
 });
 
 test("spending policy blocks a call without a receipt", async () => {

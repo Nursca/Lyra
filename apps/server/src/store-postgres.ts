@@ -91,6 +91,10 @@ export class PostgresStore implements Store {
             key text PRIMARY KEY,
             expires_at timestamptz NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS ${this.t("settled_payments")} (
+            key text PRIMARY KEY,
+            settled_at timestamptz NOT NULL DEFAULT now()
+          );
           CREATE TABLE IF NOT EXISTS ${this.t("listings")} (
             slug text PRIMARY KEY,
             owner_account text NOT NULL,
@@ -215,6 +219,17 @@ export class PostgresStore implements Store {
         [receipt.id, this.accountId, receipt.createdAt, receipt.amountAtomic, receipt.transaction, JSON.stringify(receipt)],
       );
     });
+  }
+
+  async recordSettledPayment(key: string) {
+    await this.init();
+    await this.pool.query(`INSERT INTO ${this.t("settled_payments")} (key) VALUES ($1) ON CONFLICT (key) DO NOTHING`, [key]);
+  }
+
+  async paymentSettled(key: string): Promise<boolean> {
+    await this.init();
+    const { rowCount } = await this.pool.query(`SELECT 1 FROM ${this.t("settled_payments")} WHERE key = $1`, [key]);
+    return (rowCount ?? 0) > 0;
   }
 
   async listings(): Promise<Listing[]> {

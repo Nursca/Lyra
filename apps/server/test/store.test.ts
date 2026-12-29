@@ -126,6 +126,18 @@ function contract(name: string, make: () => Promise<Store>) {
       assert.equal((await store.simulatedState(nonce)).nonceUsed, true);
     });
 
+    test("a settled payment stays settled after its hold is released", async () => {
+      const store = await make();
+      const key = `pay-${randomBytes(6).toString("hex")}`;
+      assert.equal(await store.paymentSettled(key), false);
+      assert.equal(await store.holdPayment(key, 60), true);
+      await store.recordSettledPayment(key);
+      await store.releasePayment(key);
+      assert.equal(await store.paymentSettled(key), true);
+      await store.recordSettledPayment(key);
+      assert.equal(await store.paymentSettled(key), true);
+    });
+
     test("provider listings are added once, updated and deleted", async () => {
       const store = await make();
       const slug = `listing-${randomBytes(4).toString("hex")}`;
