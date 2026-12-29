@@ -74,7 +74,7 @@ export function PolicyForm({ initial }: { initial: Wallet }) {
           <input value={cap} onChange={(event) => setCap(event.target.value)} inputMode="decimal" />
         </label>
         <label>
-          Autonomous confirmation line, USDC
+          Ask me above, USDC (confirmation line)
           <input value={line} onChange={(event) => setLine(event.target.value)} inputMode="decimal" />
         </label>
         <fieldset style={{ border: 0, padding: 0 }}>

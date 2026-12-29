@@ -254,7 +254,8 @@ export function createApp() {
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(params)) clean[key] = String(value);
     const origin = serviceOrigin(app.locals.origin);
-    const paid = await executePaid({ origin, api, operation, params: clean });
+    // confirmed: the owner approves a price above the confirmation line. Only the owner reaches this route.
+    const paid = await executePaid({ origin, api, operation, params: clean, confirmed: req.body?.confirmed === true });
     res.status(paid.status === "completed" ? 200 : 402).json(paid);
   });
 

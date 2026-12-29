@@ -16,6 +16,8 @@ export function policyDenial(
   state: AccountState,
   payment: { amountAtomic: string; category: Category },
   balanceAtomic: string | null | undefined,
+  /** The owner approved this payment above the confirmation line. Every other limit still applies. */
+  options: { confirmed?: boolean } = {},
 ): Denial | null {
   const amount = payment.amountAtomic;
   const held = state.reservedAtomic;
@@ -34,10 +36,11 @@ export function policyDenial(
       `Price ${formatUsdc(amount)} USDC is above the per-request cap of ${formatUsdc(policy.maxPerRequestAtomic)} USDC.`,
     );
   }
-  if (cmpAtomic(amount, policy.confirmationLineAtomic) > 0) {
+  // Above the confirmation line the agent never pays on its own: the owner must approve this payment.
+  if (!options.confirmed && cmpAtomic(amount, policy.confirmationLineAtomic) > 0) {
     return deny(
-      "spending_policy",
-      `Price ${formatUsdc(amount)} USDC is above the autonomous confirmation line of ${formatUsdc(policy.confirmationLineAtomic)} USDC.`,
+      CONFIRMATION_NEEDED,
+      `Price ${formatUsdc(amount)} USDC is above the confirmation line of ${formatUsdc(policy.confirmationLineAtomic)} USDC, so it needs the owner's approval.`,
     );
   }
   const remaining = subAtomic(policy.dailyBudgetAtomic, addAtomic(state.spentTodayAtomic, held));
@@ -57,6 +60,8 @@ export function policyDenial(
   }
   return null;
 }
+
+export const CONFIRMATION_NEEDED = "needs_confirmation";
 
 function deny(invalidReason: string, invalidMessage: string): Denial {
   return { invalidReason, invalidMessage };

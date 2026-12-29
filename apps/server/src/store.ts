@@ -47,6 +47,10 @@ export interface Store {
   /** Claim a payment header for the duration of one request. False if another request holds it. */
   holdPayment(key: string, seconds: number): Promise<boolean>;
   releasePayment(key: string): Promise<void>;
+  /** Remember for good that the payment with this key settled. */
+  recordSettledPayment(key: string): Promise<void>;
+  /** Whether the payment with this key has already settled. */
+  paymentSettled(key: string): Promise<boolean>;
   /** Every provider listing, newest first. Listings are shared by the whole marketplace, not one agent account. */
   listings(): Promise<Listing[]>;
   /** Add a listing. False if the slug is taken. */
@@ -240,6 +244,19 @@ export class FileStore implements Store {
 
   async releasePayment(key: string) {
     this.held.delete(key);
+  }
+
+  async recordSettledPayment(key: string) {
+    await this.locked((state) => {
+      state.settledPayments ??= [];
+      if (!state.settledPayments.includes(key)) state.settledPayments.push(key);
+      // A payment can only settle inside its own short timeout; old keys are kept as far back as this cap.
+      if (state.settledPayments.length > 20000) state.settledPayments.splice(0, state.settledPayments.length - 20000);
+    });
+  }
+
+  paymentSettled(key: string) {
+    return this.locked((state) => (state.settledPayments ?? []).includes(key));
   }
 
   listings() {

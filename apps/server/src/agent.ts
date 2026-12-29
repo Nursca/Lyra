@@ -1,11 +1,11 @@
 import { executableInCategory, getApi, loadCatalogue, searchApis } from "./catalogue.js";
 import { categoryOf, interpret, operationOf, searchQuery, type Intent } from "./intent.js";
-import { policyDenial } from "./policy.js";
+import { CONFIRMATION_NEEDED, policyDenial } from "./policy.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
 import { NETWORK, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
 import { randomBytes } from "node:crypto";
 import type { PaymentPayload, PaymentRequired, SettleResponse } from "@x402/core/types";
-import type { AgentEvent, AgentResult, ApiRecord, CandidateView, OperationId, Receipt } from "./types.js";
+import type { AgentEvent, AgentResult, ApiRecord, CandidateView, Confirmation, OperationId, Receipt } from "./types.js";
 import { store } from "./store.js";
 import { explorerUrl, forgetBalance, payerClient, settlementMode } from "./settlement.js";
 import { spendableBalance } from "./wallet.js";
@@ -161,6 +161,7 @@ export async function* runRulesAgent(instruction: string, origin: string): Async
       data: null,
       receipt: null,
       protocol: paid.protocol,
+      confirmation: paid.confirmation,
     };
     yield { type: "step", step: "execute", title: STEP_TITLES.execute, detail: { status: "skipped" } };
     yield { type: "step", step: "result", title: STEP_TITLES.result, detail: { status: paid.status, answer: paid.message } };
@@ -243,10 +244,7 @@ export function annotate(
     eligible = false;
     reasons.push(`Above the per-request cap of ${formatUsdc(policy.maxPerRequestAtomic)} USDC.`);
   }
-  if (eligible && cmpAtomic(priceAtomic, policy.confirmationLineAtomic) > 0) {
-    eligible = false;
-    reasons.push(`Above the confirmation line of ${formatUsdc(policy.confirmationLineAtomic)} USDC.`);
-  }
+  const needsApproval = cmpAtomic(priceAtomic, policy.confirmationLineAtomic) > 0;
   const remaining = (BigInt(policy.dailyBudgetAtomic) - BigInt(spentTodayAtomic)).toString();
   if (eligible && cmpAtomic(priceAtomic, remaining) > 0) {
     eligible = false;
@@ -260,6 +258,7 @@ export function annotate(
     reasons.push(
       `${api.access === "native" ? "Native x402" : api.access === "external" ? "Provider's own x402 endpoint" : "Authorized adapter"} at ${formatUsdc(priceAtomic)} USDC.`,
     );
+    if (needsApproval) reasons.push(`Above the confirmation line of ${formatUsdc(policy.confirmationLineAtomic)} USDC: the agent will ask before paying.`);
   }
 
   return {
@@ -294,7 +293,9 @@ function toCandidate(api: ApiRecord, score: number, eligible: boolean, reasons: 
 }
 
 export type Paid = {
-  status: "completed" | "blocked" | "upstream_error";
+  status: "completed" | "blocked" | "upstream_error" | "needs_confirmation";
+  /** Set with needs_confirmation: what the owner is asked to approve. */
+  confirmation?: Confirmation;
   message: string;
   data: Record<string, unknown> | null;
   receipt: AgentResult["receipt"];
@@ -309,6 +310,8 @@ export async function executePaid(input: {
   api: ApiRecord;
   operation: OperationId;
   params: Record<string, string>;
+  /** The owner approved a price above the confirmation line. */
+  confirmed?: boolean;
 }): Promise<Paid> {
   const op = input.api.operations.find((item) => item.id === input.operation);
   if (!op) {
@@ -388,8 +391,23 @@ export async function executePaid(input: {
     id: reservation,
     amountAtomic: requirements.amount,
     expiresAt: Math.floor(Date.now() / 1000) + 300,
-    check: (state) => policyDenial(state, { amountAtomic: requirements.amount, category: input.api.category }, balance),
+    check: (state) => policyDenial(state, { amountAtomic: requirements.amount, category: input.api.category }, balance, { confirmed: input.confirmed }),
   });
+  if (denial?.invalidReason === CONFIRMATION_NEEDED) {
+    const confirmation: Confirmation = {
+      slug: input.api.slug,
+      name: input.api.name,
+      operation: input.operation,
+      params: input.params,
+      amountUsdc: formatUsdc(requirements.amount),
+    };
+    return {
+      ...refused(denial.invalidMessage, paymentRequired, { status: CONFIRMATION_NEEDED, http: 402, reason: denial.invalidMessage, ...summary }),
+      status: "needs_confirmation",
+      confirmation,
+      protocol: { paymentRequired, paymentSignature: null, verify: { isValid: false, ...denial }, settle: null },
+    };
+  }
   if (denial) {
     return {
       ...refused(denial.invalidMessage, paymentRequired, { status: "refused", http: 402, reason: denial.invalidMessage, ...summary }),

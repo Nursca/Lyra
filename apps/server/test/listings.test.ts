@@ -188,6 +188,43 @@ test("the agent pays the provider directly and gets its data", async () => {
   assert.equal(body.data.response.symbol, "XLM");
 });
 
+test("above the confirmation line the agent waits for the owner's approval", async () => {
+  const setLine = (line: string) =>
+    fetch(`${base}/v1/policy`, { method: "PUT", headers: OWNER, body: JSON.stringify({ confirmationLineUsdc: line }) });
+  const lowered = await setLine("0.001");
+  assert.equal(lowered.status, 200, await lowered.clone().text());
+  try {
+    const receiptsBefore = ((await (await fetch(`${base}/v1/receipts`)).json()) as { receipts: unknown[] }).receipts.length;
+    const asked = (await (await execute()).json()) as {
+      status: string;
+      receipt: unknown;
+      confirmation: { slug: string; operation: string; params: Record<string, string>; amountUsdc: string };
+    };
+    assert.equal(asked.status, "needs_confirmation");
+    assert.equal(asked.receipt, null);
+    assert.deepEqual(asked.confirmation, { slug: "quote-desk", name: "Quote Desk", operation: "call", params: { symbol: "XLM" }, amountUsdc: "0.002" });
+    assert.equal(((await (await fetch(`${base}/v1/receipts`)).json()) as { receipts: unknown[] }).receipts.length, receiptsBefore);
+
+    const approved = await fetch(`${base}/v1/execute`, {
+      method: "POST",
+      headers: OWNER,
+      body: JSON.stringify({ slug: "quote-desk", operation: "call", params: { symbol: "XLM" }, confirmed: true }),
+    });
+    const body = (await approved.json()) as { status: string; receipt: { amountAtomic: string } };
+    assert.equal(body.status, "completed");
+    assert.equal(body.receipt.amountAtomic, "20000");
+
+    const refused = await fetch(`${base}/v1/execute`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "quote-desk", operation: "call", params: { symbol: "XLM" }, confirmed: true }),
+    });
+    assert.equal(refused.status, 401, "approval is an owner action");
+  } finally {
+    assert.equal((await setLine("0.02")).status, 200);
+  }
+});
+
 test("an endpoint that raises its price or changes its payee is not paid", async () => {
   const receiptsBefore = ((await (await fetch(`${base}/v1/receipts`)).json()) as { receipts: unknown[] }).receipts.length;
   terms.amount = "50000";

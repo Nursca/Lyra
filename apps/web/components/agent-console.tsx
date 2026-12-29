@@ -6,6 +6,7 @@ import { formatDay, formatRate, shortAccount } from "@/lib/money";
 import type { AgentResult, Candidate, Receipt } from "@/lib/types";
 import { settlementLabel } from "@/lib/settlement";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { ApprovePayment } from "./approve-payment";
 
 const STEPS = [
   ["instruction", "Instruction"],
@@ -238,6 +239,7 @@ function ResultPanel({ result, running }: { result: AgentResult | null; running:
           {result.selected.name} · {result.selected.priceUsdc} USDC · {result.selected.access}
         </p>
       )}
+      {result.confirmation && <ApprovePayment confirmation={result.confirmation} />}
       {(result.receipts?.length ? result.receipts : result.receipt ? [result.receipt] : []).map((receipt) => (
         <ReceiptLines key={receipt.id} receipt={receipt} />
       ))}
