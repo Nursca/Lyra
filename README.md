@@ -25,7 +25,7 @@ Every payment below is a real USDC transfer on Stellar testnet. Open any hash on
 
 The first two are on the live app's receipts page. The third shows LYRA paying an x402 endpoint it does not run: the agent pays the provider directly, and LYRA only checks the terms.
 
-Only the owner's wallet can spend from the live agent account, so judges can't run a paid call on the live site. Browse the catalogue and receipts there, or run LYRA locally (below), where every route is open and settlement is simulated unless you add testnet keys.
+**Make a real payment yourself.** Install [Freighter](https://www.freighter.app/) and switch it to testnet, then open https://lyra-sage.vercel.app/agent and sign in. Signing in moves no funds, and your wallet needs no XLM or USDC. Any wallet that isn't the owner pays from a judge demo allowance on LYRA's agent account: 0.005 USDC per wallet per day, enough for a few calls. Run the default instruction, or open an API page and press pay, then follow the receipt to Stellar Expert. The new transaction appears on the receipts page.
 
 ## Built during the hackathon
 
@@ -39,6 +39,7 @@ The first version (November 12–16) was a simulated marketplace: an illustrativ
 - **Provider onboarding:** any wallet can list its own x402 endpoint. LYRA probes it, pins its price and payee, and refuses to pay if either changes.
 - **An owner approval step** above the confirmation line, and a permanent record of settled payments so one can't be replayed.
 - **CI** on GitHub Actions: typecheck, tests and the web build.
+- **A judge demo allowance**, so any signed-in wallet can make a real testnet payment (see [Demo allowance](#demo-allowance)).
 
 ## How to run
 
@@ -109,7 +110,7 @@ Settings come from the environment. See `apps/server/.env.example`.
 
 In production (Vercel or `NODE_ENV=production`), the session secret, an owner (`LYRA_OWNER_ADDRESS` or `LYRA_OWNER_TOKEN`), payer, payee and a facilitator (`LYRA_FACILITATOR_SECRET` or `LYRA_FACILITATOR_URL`) are all required, and any route that needs a missing one returns 503. In local development, LYRA generates a key pair once in `apps/server/data/dev-keys.json` and a session secret in `apps/server/data/dev-session-secret`, both gitignored. If no owner is set locally, owner routes stay open, because the dev server listens on 127.0.0.1 only.
 
-Owner-only routes: `PUT /v1/policy`, `POST /v1/agent/run`, `POST /v1/execute`, `POST /mcp`, and `POST /v1/facilitator/settle`.
+Owner-only routes: `PUT /v1/policy`, `POST /mcp`, and `POST /v1/facilitator/settle`. `POST /v1/agent/run` and `POST /v1/execute` are for the owner, and for other signed-in wallets within their [demo allowance](#demo-allowance).
 
 ### Wallet sign-in
 
@@ -192,6 +193,17 @@ In testnet mode the balance is the agent account's real USDC balance on Stellar.
 - Categories: finance, weather, research, data, developer
 
 The agent picks the cheapest API that can do the task and still fits the policy. Above the confirmation line it never pays on its own. The run ends with `needs_confirmation`, and the console shows "Approve and pay". Approving sends the same call to `POST /v1/execute` with `"confirmed": true`, which only the owner can do. Approval lifts only the confirmation line; the per-request cap, the daily budget, the categories and the balance still apply. Change the limits at `/policy` (owner wallet required).
+
+## Demo allowance
+
+Any signed-in wallet that isn't the owner can spend a little of the agent account's testnet USDC, so anyone can watch a real payment settle.
+
+- Each wallet gets `LYRA_DEMO_WALLET_DAILY_USDC` per UTC day (default 0.005). All demo wallets together get `LYRA_DEMO_TOTAL_DAILY_USDC` (default 0.25). Set the per-wallet value to `0` to turn the demo off.
+- The catalogue price is charged to the allowance before the payment and given back if it doesn't complete. In Postgres one lock per day serializes the charges (`demo_spend`), so neither cap can be overshot by concurrent requests.
+- Every demo payment still passes the owner's spending policy and counts against the owner's daily budget.
+- A demo wallet can't approve a price above the confirmation line, change the policy, or use MCP. Its agent runs use the rule-based planner, so a demo run spends no LLM credits.
+
+`GET /v1/demo` reports the limits and, for a signed-in demo wallet, what it has spent today.
 
 ## MCP
 

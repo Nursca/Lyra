@@ -9,7 +9,8 @@ import { isCategory } from "./policy.js";
 import { serviceOrigin } from "./origin.js";
 import { registerResources } from "./resources.js";
 import { store, type AccountState } from "./store.js";
-import { AuthError, buildChallenge, caller, clearedSessionCookie, issueSession, requireOwner, requireWallet, sessionCookie, verifyChallenge } from "./auth.js";
+import { AuthError, buildChallenge, caller, clearedSessionCookie, issueSession, ownerUnconfigured, requireOwner, requireWallet, sameSiteWrite, sessionCookie, verifyChallenge } from "./auth.js";
+import { demoCaller, demoLimits } from "./demo.js";
 import { registerListingRoutes } from "./listing-routes.js";
 import { allowedOrigins, ownerAddress } from "./config.js";
 import { ConfigError, payerPublicKey, payToAddress } from "./keys.js";
@@ -216,7 +217,45 @@ export function createApp() {
   registerResources(app);
   registerListingRoutes(app, requireWallet);
 
-  app.post("/v1/agent/run", requireOwner, async (req, res) => {
+  /**
+   * The owner spends freely within the policy. Any other signed-in wallet spends from its
+   * daily demo allowance (see demo.ts), when the demo is on.
+   */
+  function requireSpender(req: Request, res: Response, next: NextFunction) {
+    const who = caller(req);
+    if (ownerUnconfigured() || who.owner || !who.account || who.via !== "wallet" || !demoLimits()) {
+      requireOwner(req, res, next);
+      return;
+    }
+    if (!sameSiteWrite(req)) {
+      res.status(403).json({ error: "csrf", message: "Send this request as JSON from the LYRA site." });
+      return;
+    }
+    res.locals.demoAccount = who.account;
+    next();
+  }
+
+  /** Run a spending handler, inside the demo allowance when the caller is a demo wallet. */
+  const spending = (handler: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) => {
+    const account = res.locals.demoAccount as string | undefined;
+    return account ? demoCaller.run({ account }, () => handler(req, res)) : handler(req, res);
+  };
+
+  app.get("/v1/demo", async (req, res) => {
+    res.set("cache-control", "no-store");
+    const limits = demoLimits();
+    const who = caller(req);
+    const spent = limits && who.account && !who.owner ? await (await store()).demoSpent(who.account) : null;
+    res.json({
+      enabled: Boolean(limits),
+      walletDailyUsdc: limits ? formatUsdc(limits.walletAtomic) : null,
+      totalDailyUsdc: limits ? formatUsdc(limits.totalAtomic) : null,
+      spentTodayUsdc: spent ? formatUsdc(spent.walletAtomic) : null,
+      totalSpentTodayUsdc: spent ? formatUsdc(spent.totalAtomic) : null,
+    });
+  });
+
+  app.post("/v1/agent/run", requireSpender, spending(async (req, res) => {
     const instruction = String(req.body?.instruction ?? "");
     if (!instruction.trim()) {
       res.status(400).json({ error: "instruction is required" });
@@ -240,9 +279,9 @@ export function createApp() {
       if (event.type === "done") result = event.result;
     }
     res.json({ events, result });
-  });
+  }));
 
-  app.post("/v1/execute", requireOwner, async (req, res) => {
+  app.post("/v1/execute", requireSpender, spending(async (req, res) => {
     const slug = String(req.body?.slug ?? "");
     const operation = String(req.body?.operation ?? "") as OperationId;
     const params = (req.body?.params ?? {}) as Record<string, unknown>;
@@ -254,10 +293,11 @@ export function createApp() {
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(params)) clean[key] = String(value);
     const origin = serviceOrigin(app.locals.origin);
-    // confirmed: the owner approves a price above the confirmation line. Only the owner reaches this route.
+    // confirmed: the owner approves a price above the confirmation line. A demo wallet cannot:
+    // executePaid ignores it inside the demo allowance.
     const paid = await executePaid({ origin, api, operation, params: clean, confirmed: req.body?.confirmed === true });
     res.status(paid.status === "completed" ? 200 : 402).json(paid);
-  });
+  }));
 
   app.post("/mcp", requireOwner, async (req, res) => {
     const origin = serviceOrigin(app.locals.origin);

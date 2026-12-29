@@ -126,6 +126,22 @@ function contract(name: string, make: () => Promise<Store>) {
       assert.equal((await store.simulatedState(nonce)).nonceUsed, true);
     });
 
+    test("demo allowances hold per wallet and in total, even under concurrent claims", async () => {
+      const store = await make();
+      const a = `G-demo-a-${randomBytes(4).toString("hex")}`;
+      const b = `G-demo-b-${randomBytes(4).toString("hex")}`;
+      const before = (await store.demoSpent(a)).totalAtomic;
+      const total = (BigInt(before) + 50000n).toString();
+      const claim = (account: string) => store.claimDemo({ account, amountAtomic: "20000", walletAtomic: "40000", totalAtomic: total });
+      const results = await Promise.all([claim(a), claim(a), claim(a)]);
+      assert.equal(results.filter((r) => r === null).length, 2);
+      assert.equal(results.filter((r) => r === "wallet").length, 1);
+      assert.equal(await claim(b), "total");
+      await store.refundDemo(a, "20000");
+      assert.equal((await store.demoSpent(a)).walletAtomic, "20000");
+      assert.equal(await claim(b), null);
+    });
+
     test("a settled payment stays settled after its hold is released", async () => {
       const store = await make();
       const key = `pay-${randomBytes(6).toString("hex")}`;

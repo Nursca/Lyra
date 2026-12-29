@@ -172,7 +172,7 @@ function readSessionSafely(raw: string): string | null {
 }
 
 /** True when neither an owner wallet nor a machine token is configured. */
-function ownerUnconfigured(): boolean {
+export function ownerUnconfigured(): boolean {
   return !ownerAddress() && !ownerToken();
 }
 
@@ -234,7 +234,7 @@ export function requireWallet(req: Request, res: Response, next: NextFunction) {
  * body without a CORS preflight, which the allowlist refuses; SameSite=Lax already
  * keeps the cookie off cross-site POSTs in current browsers. This is the second lock.
  */
-function sameSiteWrite(req: Request): boolean {
+export function sameSiteWrite(req: Request): boolean {
   // A cross-site form can only GET or POST; DELETE, PUT and PATCH need a preflight the
   // allowlist refuses. POST is the one write that must prove it is JSON.
   if (req.method !== "POST") return true;

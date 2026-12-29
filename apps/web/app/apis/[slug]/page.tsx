@@ -5,6 +5,7 @@ import { StillLife } from "@/components/still-life";
 import { apiGet } from "@/lib/api";
 import { formatUsdc } from "@/lib/money";
 import type { ApiDetail } from "@/lib/types";
+import { DemoAllowance } from "@/components/demo-allowance";
 
 export const dynamic = "force-dynamic";
 
@@ -88,7 +89,10 @@ export default async function ApiPage({ params }: { params: Promise<{ slug: stri
             </p>
           )}
           {api.operations.length > 0 ? (
-            <CallPanel slug={api.slug} operations={api.operations} params={api.endpoint?.params} />
+            <>
+              <DemoAllowance />
+              <CallPanel slug={api.slug} operations={api.operations} params={api.endpoint?.params} />
+            </>
           ) : (
             <p className="note">This listing stays in the index until the provider authorizes an adapter or a native x402 endpoint. There is no pay button.</p>
           )}

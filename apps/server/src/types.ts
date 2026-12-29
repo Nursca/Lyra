@@ -141,6 +141,8 @@ export type LedgerState = {
   /** Payments verified and held while the upstream call runs, keyed by nonce. */
   pending: Record<string, Reservation>;
   receipts: Receipt[];
+  /** Demo wallets' spend for one UTC day. */
+  demo?: { date: string; wallets: Record<string, string> };
   /** Keys of payments that settled, so a replayed payment never reaches the upstream again. */
   settledPayments?: string[];
   /** Provider listings. Older ledger files have none. */

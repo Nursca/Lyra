@@ -47,6 +47,15 @@ export interface Store {
   /** Claim a payment header for the duration of one request. False if another request holds it. */
   holdPayment(key: string, seconds: number): Promise<boolean>;
   releasePayment(key: string): Promise<void>;
+  /**
+   * Charge a demo wallet's daily allowance, atomically against both the wallet's cap and the
+   * total demo cap for the UTC day. Returns the reason when it does not fit, null when charged.
+   */
+  claimDemo(input: { account: string; amountAtomic: string; walletAtomic: string; totalAtomic: string }): Promise<string | null>;
+  /** Give back a demo charge whose payment did not complete. */
+  refundDemo(account: string, amountAtomic: string): Promise<void>;
+  /** A demo wallet's spend today and the total demo spend today, in atomic units. */
+  demoSpent(account: string): Promise<{ walletAtomic: string; totalAtomic: string }>;
   /** Remember for good that the payment with this key settled. */
   recordSettledPayment(key: string): Promise<void>;
   /** Whether the payment with this key has already settled. */
@@ -246,6 +255,35 @@ export class FileStore implements Store {
     this.held.delete(key);
   }
 
+  claimDemo(input: { account: string; amountAtomic: string; walletAtomic: string; totalAtomic: string }) {
+    return this.locked((state) => {
+      const day = demoDay(state);
+      const wallet = BigInt(day.wallets[input.account] ?? "0");
+      const total = Object.values(day.wallets).reduce((sum, value) => sum + BigInt(value), 0n);
+      const amount = BigInt(input.amountAtomic);
+      if (wallet + amount > BigInt(input.walletAtomic)) return "wallet";
+      if (total + amount > BigInt(input.totalAtomic)) return "total";
+      day.wallets[input.account] = (wallet + amount).toString();
+      return null;
+    });
+  }
+
+  async refundDemo(account: string, amountAtomic: string) {
+    await this.locked((state) => {
+      const day = demoDay(state);
+      const next = BigInt(day.wallets[account] ?? "0") - BigInt(amountAtomic);
+      day.wallets[account] = (next > 0n ? next : 0n).toString();
+    });
+  }
+
+  demoSpent(account: string) {
+    return this.locked((state) => {
+      const day = demoDay(state);
+      const total = Object.values(day.wallets).reduce((sum, value) => sum + BigInt(value), 0n);
+      return { walletAtomic: day.wallets[account] ?? "0", totalAtomic: total.toString() };
+    });
+  }
+
   async recordSettledPayment(key: string) {
     await this.locked((state) => {
       state.settledPayments ??= [];
@@ -299,4 +337,10 @@ export class FileStore implements Store {
       return null;
     });
   }
+}
+
+/** Today's demo spend in the file ledger; a new UTC day starts empty. */
+function demoDay(state: LedgerState): { date: string; wallets: Record<string, string> } {
+  if (!state.demo || state.demo.date !== todayUtc()) state.demo = { date: todayUtc(), wallets: {} };
+  return state.demo;
 }

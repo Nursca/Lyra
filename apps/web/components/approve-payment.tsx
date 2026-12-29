@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Confirmation } from "@/lib/types";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { useSession } from "@/lib/session";
 
 /**
  * Shown when a price is above the confirmation line: the agent stopped before paying.
@@ -14,6 +15,7 @@ export function ApprovePayment({ confirmation }: { confirmation: Confirmation })
   const [message, setMessage] = useState<string | null>(null);
   const [receiptId, setReceiptId] = useState<string | null>(null);
   const [auth, setAuth] = useState<AuthProblem>(null);
+  const { session } = useSession();
 
   async function approve() {
     setPending(true);
@@ -42,6 +44,13 @@ export function ApprovePayment({ confirmation }: { confirmation: Confirmation })
         <p style={{ margin: 0 }}>{message}</p>
         <Link href={`/receipts/${receiptId}`}>Open receipt {receiptId}</Link>
       </div>
+    );
+  }
+  if (session.account && !session.owner) {
+    return (
+      <p className="note">
+        {confirmation.name} costs {confirmation.amountUsdc} USDC, above the confirmation line, so only the account owner can approve it. The agent did not pay.
+      </p>
     );
   }
   return (
