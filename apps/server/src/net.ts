@@ -41,7 +41,6 @@ for (const [network, prefix] of [
 for (const [network, prefix] of [
   ["::", 128],
   ["::1", 128],
-  ["64:ff9b::", 96],
   ["100::", 64],
   ["2001:db8::", 32],
   ["fc00::", 7],
@@ -60,25 +59,25 @@ export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !blocked4.check(address, "ipv4");
   if (family === 6) {
-    const mapped = mappedIpv4(address);
-    if (mapped) return isPublicAddress(mapped);
+    const embedded = embeddedIpv4(address);
+    if (embedded) return isPublicAddress(embedded);
     return !blocked6.check(address, "ipv6");
   }
   return false;
 }
 
-/** The IPv4 address inside an IPv4-mapped IPv6 address (::ffff:a.b.c.d or ::ffff:hhhh:hhhh), else null. */
-function mappedIpv4(address: string): string | null {
-  const lower = address.toLowerCase();
-  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (dotted) return dotted[1];
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hex) {
-    const high = parseInt(hex[1], 16);
-    const low = parseInt(hex[2], 16);
-    return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-  }
-  return null;
+/**
+ * The IPv4 address inside an IPv6 address that only wraps one: IPv4-mapped (::ffff:a.b.c.d)
+ * or NAT64 (64:ff9b::a.b.c.d, which DNS64 resolvers return for IPv4-only hosts). The wrapped
+ * address is what the connection reaches, so it is what gets checked. Null for any other address.
+ */
+function embeddedIpv4(address: string): string | null {
+  const match = /^(::ffff|64:ff9b:):(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/.exec(address.toLowerCase());
+  if (!match) return null;
+  if (match[2]) return match[2];
+  const high = parseInt(match[3], 16);
+  const low = parseInt(match[4], 16);
+  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }
 
 /** Check the shape of a provider URL without calling it. */
