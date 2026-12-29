@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Operation, ParamSpec } from "@/lib/types";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { announcePayment } from "@/lib/payments";
 import { ApprovePayment } from "./approve-payment";
 import type { Confirmation } from "@/lib/types";
 
@@ -45,6 +46,7 @@ export function CallPanel({ slug, operations, params: declared = [] }: { slug: s
     });
     const body = await response.json();
     setPending(false);
+    announcePayment();
     setAuth(authProblem(response.status));
     if (authProblem(response.status)) return;
     if (body.status === "completed") {

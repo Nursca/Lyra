@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useSession } from "@/lib/session";
+import { PAYMENT_EVENT } from "@/lib/payments";
 
 type Demo = { enabled: boolean; walletDailyUsdc: string | null; spentTodayUsdc: string | null };
 
@@ -15,12 +16,17 @@ export function DemoAllowance() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/v1/demo", { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((value) => !cancelled && setDemo(value))
-      .catch(() => undefined);
+    const load = () =>
+      fetch("/api/v1/demo", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((value) => !cancelled && setDemo(value))
+        .catch(() => undefined);
+    void load();
+    // Refresh the spend after every payment attempt on the page.
+    window.addEventListener(PAYMENT_EVENT, load);
     return () => {
       cancelled = true;
+      window.removeEventListener(PAYMENT_EVENT, load);
     };
   }, [session.account]);
 
