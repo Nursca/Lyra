@@ -12,6 +12,8 @@ process.env.LYRA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "lyra-listings-"));
 process.env.LYRA_OWNER_TOKEN = "test-owner-token";
 process.env.LYRA_PLANNER = "rules";
 process.env.LYRA_ALLOW_PRIVATE_ENDPOINTS = "1";
+process.env.LYRA_DEMO_WALLET_DAILY_USDC = "0.005";
+process.env.LYRA_DEMO_TOTAL_DAILY_USDC = "0.006";
 delete process.env.LYRA_FACILITATOR_URL;
 delete process.env.LYRA_FACILITATOR_SECRET;
 delete process.env.LYRA_SETTLEMENT;
@@ -223,6 +225,62 @@ test("above the confirmation line the agent waits for the owner's approval", asy
   } finally {
     assert.equal((await setLine("0.02")).status, 200);
   }
+});
+
+test("a signed-in wallet that is not the owner pays from its daily demo allowance", async () => {
+  const judge = Keypair.random();
+  const cookie = await signIn(judge);
+  const asJudge = { cookie, "content-type": "application/json" };
+  const demoCall = (body: Record<string, unknown> = {}) =>
+    fetch(`${base}/v1/execute`, {
+      method: "POST",
+      headers: asJudge,
+      body: JSON.stringify({ slug: "quote-desk", operation: "call", params: { symbol: "XLM" }, ...body }),
+    });
+  const spent = async () => ((await (await fetch(`${base}/v1/demo`, { headers: { cookie } })).json()) as { spentTodayUsdc: string; walletDailyUsdc: string });
+
+  assert.equal((await spent()).walletDailyUsdc, "0.005");
+  const first = (await (await demoCall()).json()) as { status: string; receipt: { amountAtomic: string } };
+  assert.equal(first.status, "completed");
+  assert.equal(first.receipt.amountAtomic, "20000");
+  assert.equal((await demoCall()).status, 200);
+  assert.equal((await spent()).spentTodayUsdc, "0.004");
+
+  // 0.004 of 0.005 spent: a third 0.002 call does not fit, and nothing is paid.
+  const third = await demoCall();
+  assert.equal(third.status, 402);
+  assert.match(((await third.json()) as { message: string }).message, /demo allowance/);
+
+  // A payment that does not complete gives the allowance back.
+  const other = Keypair.random();
+  const otherCookie = await signIn(other);
+  const otherSpent = async () => ((await (await fetch(`${base}/v1/demo`, { headers: { cookie: otherCookie } })).json()) as { spentTodayUsdc: string });
+  terms.amount = "50000";
+  const raised = await fetch(`${base}/v1/execute`, {
+    method: "POST",
+    headers: { cookie: otherCookie, "content-type": "application/json" },
+    body: JSON.stringify({ slug: "quote-desk", operation: "call", params: { symbol: "XLM" } }),
+  });
+  terms.amount = "20000";
+  assert.equal(raised.status, 402);
+  assert.equal((await otherSpent()).spentTodayUsdc, "0.000");
+
+  // The total demo allowance (0.006) caps all wallets together: 0.004 + 0.002, then no more.
+  const otherCall = () =>
+    fetch(`${base}/v1/execute`, {
+      method: "POST",
+      headers: { cookie: otherCookie, "content-type": "application/json" },
+      body: JSON.stringify({ slug: "quote-desk", operation: "call", params: { symbol: "XLM" } }),
+    });
+  assert.equal((await otherCall()).status, 200);
+  const capped = await otherCall();
+  assert.equal(capped.status, 402);
+  assert.match(((await capped.json()) as { message: string }).message, /all wallets/);
+
+  // A demo wallet cannot approve a price above the confirmation line, and cannot change the policy.
+  const fresh = await signIn(Keypair.random());
+  const policy = await fetch(`${base}/v1/policy`, { method: "PUT", headers: { cookie: fresh, "content-type": "application/json" }, body: JSON.stringify({ paused: true }) });
+  assert.equal(policy.status, 403);
 });
 
 test("an endpoint that raises its price or changes its payee is not paid", async () => {

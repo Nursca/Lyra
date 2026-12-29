@@ -78,6 +78,11 @@ test("the owner's wallet signs in and may change the policy", async () => {
 });
 
 test("another wallet signs in but may not spend or change the policy", async () => {
+  // With the demo allowance off, only the owner can spend.
+  process.env.LYRA_DEMO_WALLET_DAILY_USDC = "0";
+  after(() => {
+    delete process.env.LYRA_DEMO_WALLET_DAILY_USDC;
+  });
   const stranger = Keypair.random();
   const { cookie, body } = await signIn(stranger);
   assert.equal(body.owner, false);

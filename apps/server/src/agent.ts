@@ -1,6 +1,7 @@
 import { executableInCategory, getApi, loadCatalogue, searchApis } from "./catalogue.js";
 import { categoryOf, interpret, operationOf, searchQuery, type Intent } from "./intent.js";
 import { CONFIRMATION_NEEDED, policyDenial } from "./policy.js";
+import { demoCaller, demoLimits } from "./demo.js";
 import { cmpAtomic, formatUsdc } from "./stellar.js";
 import { NETWORK, USDC_CONTRACT, USDC_ISSUER } from "./settlement.js";
 import { randomBytes } from "node:crypto";
@@ -25,6 +26,11 @@ const STEP_TITLES = {
 /** Run the agent: the LLM planner when a Claude credential is configured, else the rule-based one. */
 export async function* runAgent(instruction: string, origin: string): AsyncGenerator<AgentEvent> {
   await loadCatalogue();
+  // Demo wallets use the rule-based planner, so a demo run never spends LLM credits.
+  if (demoCaller.getStore()) {
+    yield* runRulesAgent(instruction, origin);
+    return;
+  }
   const { llmPlannerEnabled, runLlmAgent } = await import("./planner.js");
   if (llmPlannerEnabled()) {
     yield* runLlmAgent(instruction, origin);
@@ -305,14 +311,45 @@ export type Paid = {
 
 type Hop = { status: number; header: (name: string) => string | null; json: unknown; text?: string };
 
-export async function executePaid(input: {
+type PaidInput = {
   origin: string;
   api: ApiRecord;
   operation: OperationId;
   params: Record<string, string>;
   /** The owner approved a price above the confirmation line. */
   confirmed?: boolean;
-}): Promise<Paid> {
+};
+
+/**
+ * Pay for one call. Inside a demo wallet's request, the catalogue price is first charged to
+ * the wallet's daily demo allowance and given back if the payment does not complete; a demo
+ * wallet can never approve a price above the confirmation line.
+ */
+export async function executePaid(input: PaidInput): Promise<Paid> {
+  const demo = demoCaller.getStore();
+  if (!demo) return executePaidOnce(input);
+  const limits = demoLimits();
+  const op = input.api.operations.find((item) => item.id === input.operation);
+  if (!limits || !op) return refused("The demo allowance is turned off.", null, { status: "refused", reason: "demo_off" });
+  const ledger = await store();
+  const over = await ledger.claimDemo({ account: demo.account, amountAtomic: op.priceAtomic, ...limits });
+  if (over) {
+    const message =
+      over === "wallet"
+        ? `This call costs ${formatUsdc(op.priceAtomic)} USDC, more than is left of your ${formatUsdc(limits.walletAtomic)} USDC demo allowance today.`
+        : "Today's demo allowance for all wallets is used up. Try again tomorrow (UTC).";
+    return refused(message, null, { status: "refused", reason: `demo_${over}_allowance` });
+  }
+  let paid: Paid | null = null;
+  try {
+    paid = await executePaidOnce({ ...input, confirmed: false });
+    return paid;
+  } finally {
+    if (paid?.status !== "completed") await ledger.refundDemo(demo.account, op.priceAtomic).catch((error) => console.error("Could not refund a demo charge", error));
+  }
+}
+
+async function executePaidOnce(input: PaidInput): Promise<Paid> {
   const op = input.api.operations.find((item) => item.id === input.operation);
   if (!op) {
     return refused("That operation is not executable.", null, { status: "skipped" });

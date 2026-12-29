@@ -91,6 +91,12 @@ export class PostgresStore implements Store {
             key text PRIMARY KEY,
             expires_at timestamptz NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS ${this.t("demo_spend")} (
+            day date NOT NULL,
+            account text NOT NULL,
+            spent_atomic numeric NOT NULL DEFAULT 0,
+            PRIMARY KEY (day, account)
+          );
           CREATE TABLE IF NOT EXISTS ${this.t("settled_payments")} (
             key text PRIMARY KEY,
             settled_at timestamptz NOT NULL DEFAULT now()
@@ -219,6 +225,59 @@ export class PostgresStore implements Store {
         [receipt.id, this.accountId, receipt.createdAt, receipt.amountAtomic, receipt.transaction, JSON.stringify(receipt)],
       );
     });
+  }
+
+  async claimDemo(input: { account: string; amountAtomic: string; walletAtomic: string; totalAtomic: string }): Promise<string | null> {
+    await this.init();
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // One lock per day serializes demo charges, so neither cap can be overshot.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`lyra_demo:${this.schema}:${todayUtc()}`]);
+      const { rows } = await client.query(
+        `SELECT COALESCE(SUM(spent_atomic), 0)::text AS total,
+                COALESCE(SUM(spent_atomic) FILTER (WHERE account = $2), 0)::text AS wallet
+           FROM ${this.t("demo_spend")} WHERE day = $1::date`,
+        [todayUtc(), input.account],
+      );
+      const amount = BigInt(input.amountAtomic);
+      let reason: string | null = null;
+      if (BigInt(rows[0].wallet) + amount > BigInt(input.walletAtomic)) reason = "wallet";
+      else if (BigInt(rows[0].total) + amount > BigInt(input.totalAtomic)) reason = "total";
+      else {
+        await client.query(
+          `INSERT INTO ${this.t("demo_spend")} (day, account, spent_atomic) VALUES ($1::date, $2, $3)
+           ON CONFLICT (day, account) DO UPDATE SET spent_atomic = ${this.t("demo_spend")}.spent_atomic + EXCLUDED.spent_atomic`,
+          [todayUtc(), input.account, input.amountAtomic],
+        );
+      }
+      await client.query("COMMIT");
+      return reason;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async refundDemo(account: string, amountAtomic: string) {
+    await this.init();
+    await this.pool.query(
+      `UPDATE ${this.t("demo_spend")} SET spent_atomic = GREATEST(spent_atomic - $3, 0) WHERE day = $1::date AND account = $2`,
+      [todayUtc(), account, amountAtomic],
+    );
+  }
+
+  async demoSpent(account: string) {
+    await this.init();
+    const { rows } = await this.pool.query(
+      `SELECT COALESCE(SUM(spent_atomic), 0)::text AS total,
+              COALESCE(SUM(spent_atomic) FILTER (WHERE account = $2), 0)::text AS wallet
+         FROM ${this.t("demo_spend")} WHERE day = $1::date`,
+      [todayUtc(), account],
+    );
+    return { walletAtomic: rows[0].wallet as string, totalAtomic: rows[0].total as string };
   }
 
   async recordSettledPayment(key: string) {

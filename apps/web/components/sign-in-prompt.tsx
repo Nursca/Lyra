@@ -20,7 +20,7 @@ export function SignInPrompt({ problem, onSignedIn }: { problem: AuthProblem; on
       <p style={{ margin: 0 }}>
         {wrongWallet
           ? `${shortAccount(session.account!)} is signed in, but only the account owner's wallet can spend or change the policy.`
-          : "Only the account owner can spend or change the policy. Sign in with the owner's Stellar wallet to continue."}
+          : "Sign in with a Stellar wallet to pay. The owner spends within the policy; any other wallet pays from a small daily demo allowance."}
       </p>
       <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
         {wrongWallet && (
@@ -34,7 +34,7 @@ export function SignInPrompt({ problem, onSignedIn }: { problem: AuthProblem; on
           disabled={busy}
           onClick={async () => {
             const value = await signIn();
-            if (value?.owner) onSignedIn();
+            if (value?.account) onSignedIn();
           }}
         >
           {busy ? "Waiting for wallet" : wrongWallet ? "Use another wallet" : "Sign in with wallet"}
