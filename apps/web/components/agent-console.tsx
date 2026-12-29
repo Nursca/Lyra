@@ -6,6 +6,7 @@ import { formatDay, formatRate, shortAccount } from "@/lib/money";
 import type { AgentResult, Candidate, Receipt } from "@/lib/types";
 import { settlementLabel } from "@/lib/settlement";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { announcePayment } from "@/lib/payments";
 import { ApprovePayment } from "./approve-payment";
 
 const STEPS = [
@@ -79,7 +80,10 @@ export function AgentConsole() {
             setDone((current) => new Set(current).add(event.step as StepId));
             setDetails((current) => ({ ...current, [event.step as string]: event.detail ?? {} }));
           }
-          if (event.type === "done" && event.result) setResult(event.result);
+          if (event.type === "done" && event.result) {
+            setResult(event.result);
+            announcePayment();
+          }
           if (event.type === "error") setError(event.error ?? "The agent failed.");
         }
       }

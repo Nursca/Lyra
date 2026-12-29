@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { Confirmation } from "@/lib/types";
 import { authProblem, SignInPrompt, type AuthProblem } from "./sign-in-prompt";
+import { announcePayment } from "@/lib/payments";
 import { useSession } from "@/lib/session";
 
 /**
@@ -27,6 +28,7 @@ export function ApprovePayment({ confirmation }: { confirmation: Confirmation })
     });
     const body = await response.json().catch(() => ({}));
     setPending(false);
+    announcePayment();
     setAuth(authProblem(response.status));
     if (authProblem(response.status)) return;
     if (body.status === "completed") {
