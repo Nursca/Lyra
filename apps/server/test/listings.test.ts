@@ -232,10 +232,15 @@ test("only the listing's wallet can pause or delete it", async () => {
 
 test("endpoints on private networks are refused outside local development", async () => {
   const { checkEndpointUrl, isPublicAddress } = await import("../src/net");
-  for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.0.1", "::1", "::ffff:127.0.0.1", "fd00::1", "100.64.0.1"]) {
+  for (const address of ["127.0.0.1", "10.1.2.3", "169.254.169.254", "192.168.0.1", "::1", "::ffff:127.0.0.1", "::ffff:7f00:1", "fd00::1", "fe80::1", "100.64.0.1"]) {
     assert.equal(isPublicAddress(address), false, address);
   }
   assert.equal(isPublicAddress("8.8.8.8"), true);
+  // NAT64 addresses from a DNS64 resolver are judged by the IPv4 address they wrap.
+  assert.equal(isPublicAddress("64:ff9b::d896:101"), true);
+  assert.equal(isPublicAddress("64:ff9b::7f00:1"), false);
+  assert.equal(isPublicAddress("64:ff9b::169.254.169.254"), false);
+  assert.equal(isPublicAddress("::ffff:a9fe:a9fe"), false);
   delete process.env.LYRA_ALLOW_PRIVATE_ENDPOINTS;
   try {
     assert.throws(() => checkEndpointUrl("http://api.example.com/x"), /https/);
